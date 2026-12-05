@@ -1,1 +1,122 @@
 ﻿# clipbot
+
+clipbot watches YouTube live streams and cuts vertical Shorts automatically. Ingest follows the HLS
+stream and the live chat. Detection finds spikes in chat activity, reaction words and loudness. Each
+candidate window is then sent to Claude together with the transcript, sampled frames and the chat. If
+Claude accepts it, the clip is rendered at 1080×1920 with animated captions, a hook banner and
+loudness set to −14 LUFS. The same pipeline replays past VODs for evaluation and tuning.
+
+`SPEC.md` is the design document. `eval/history.md` records every tuning run and its metrics.
+
+## Install (Windows; macOS/Linux work the same way)
+
+```powershell
+winget install Gyan.FFmpeg        # ffmpeg 7+ with libass, libx264 (+ nvenc/qsv/amf when the GPU has them)
+winget install astral-sh.uv
+winget install OpenJS.NodeJS.LTS  # JS runtime yt-dlp uses for YouTube's player challenges
+git clone https://github.com/zrsoo/clipps; cd clipps
+uv sync --extra cuda              # drop --extra cuda without an NVIDIA GPU (ASR then runs on CPU)
+copy clipbot.example.yaml clipbot.yaml
+uv run clipbot doctor
+```
+
+`doctor` checks:
+- Python, ffmpeg and its libraries.
+- The encoder, picked with a 1-frame probe test. The order is videotoolbox > nvenc > qsv > amf > libx264.
+- The fonts, yt-dlp, its JS runtime, and whether YouTube is reachable for each channel.
+- CUDA and an ASR model load with a 2 s transcription.
+- The Claude login, with a live structured-output judge call, and free disk space.
+
+Use `doctor --quick` to skip the network checks, the model load and the judge ping.
+
+## Auth
+
+**Judge, default `claude_code` backend.** It uses the Claude Agent SDK with this machine's Claude Code
+login, so calls count against your Claude subscription and there is no per-token spend.
+1. Install the Claude Code CLI: `irm https://claude.ai/install.ps1 | iex`.
+2. Run `claude auth login` with the account that has the subscription.
+3. Run `clipbot doctor` to confirm the login works.
+
+clipbot removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and any host-injected proxy variables
+before it starts the SDK, so a stray API key can never switch billing to pay-per-token. If the
+subscription limit is hit, candidates are saved as `deferred:rate_limited`, with their raw window
+kept, for `clipbot render --judge`.
+
+**Judge, `api` backend (off by default).** Set `judge.backend: api` and `ANTHROPIC_API_KEY`. Spending
+is capped by `judge.max_calls_per_hour` and `judge.max_usd_per_day`.
+
+**YouTube.** No API key is needed. Cookies are only needed if yt-dlp hits "Sign in to confirm you're
+not a bot" (see Troubleshooting).
+
+## Commands
+
+| command | what it does |
+|---|---|
+| `clipbot watch` | Long-running live mode. Polls every configured channel's `/live` every `watch.poll_s` and runs one session per live stream. Ctrl+C stops it cleanly and writes `run.json`. |
+| `clipbot watch --video <id/url> [--no-judge] [--minutes N]` | One live session on a given live stream. Useful for testing on any busy stream. |
+| `clipbot replay <vod-url/id/file> [--start HH:MM:SS --end ...] [--speed max\|1] [--no-judge] [--no-render] [--features-png f.png]` | Runs the full pipeline on a past stream. The VOD and its chat replay are downloaded to `cache/` once. Nothing is released before its timestamp (no lookahead). |
+| `clipbot eval [--vods eval/vods.txt] [--no-judge] [--out dir]` | Replays the eval set and scores recall@10 against YouTube's "most replayed" heatmap. Writes `report.md`, `metrics.json` and `contact_sheet.html` under `eval/runs/<ts>/`. |
+| `python -m clipbot.eval.tune eval/runs/<run>` | Offline detector tuner. It re-runs the trigger state machine over the saved z-series for about 7k weight/threshold configs and compares each to a chance baseline. |
+| `clipbot review [--dir eval/runs/<run>]` | Local review UI at http://127.0.0.1:8765. Plays each accepted clip with 👍/👎 and a note, writes `labels.jsonl`, and shows precision. |
+| `clipbot render <clip.json \| <cid>.pending.json> [--judge] [--layout center_crop\|fill_blur]` | Re-renders a clip in place (for example to change the layout), or judges and then renders a deferred or over-budget candidate. |
+| `clipbot doctor [--update] [--quick]` | Environment checks. `--update` upgrades yt-dlp. |
+
+### Output
+
+Clips go to `<output_dir>/<YYYY-MM-DD>/<channel>/<video_id>/` (default `./clips`):
+
+- `HHMMSS_<title-slug>.mp4`: 1080×1920 H.264 + AAC 48 kHz at −14 LUFS, 10–20 s.
+- `.json` sidecar: candidate, judge decision, transcript words, latency, render info, and a source link at the timestamp.
+- `.jpg`: thumbnail at the peak.
+- `candidates.jsonl`: every candidate and what happened to it.
+- `run.json`: config hash, tool versions, encoder, lag history, totals, ingest stats, RSS history.
+
+Raw windows of accepted and deferred clips are kept under `<output_dir>/_raw/<video_id>/` so they can be re-rendered.
+
+## Config
+
+Copy `clipbot.example.yaml` to `clipbot.yaml`. Precedence is: CLI overrides > `CLIPBOT_<SECTION>__<KEY>`
+environment variables (for example `CLIPBOT_JUDGE__MIN_SCORE=6`) > `clipbot.yaml` > defaults.
+
+| key | default | notes |
+|---|---|---|
+| `channels` | `["@IShowSpeed", "@adinross"]` | handles polled by `watch` |
+| `detect.weights` | n_authors .10, react .40, loud .45, sc_usd .05 | tuned on the eval set (see `eval/history.md`) |
+| `detect.trigger_hi` / `trigger_lo` / `onset_level` / `cooldown_s` | 1.0 / 0.5 / 0.5 / 30 | composite robust-z thresholds |
+| `detect.max_candidates_per_hour` | 40 | above this, the threshold rises temporarily |
+| `judge.backend` | `claude_code` | or `api` |
+| `judge.min_score` | 7 | accept iff `clip_worthy && score >= min_score && !duplicate` |
+| `judge.min_len_s` / `max_len_s` | 10 / 20 | max can go up to 59 |
+| `judge.max_calls_per_hour` | 40 | counted per hour of stream (content time in replay) |
+| `render.encoder` | `auto` | or `libx264`, `h264_nvenc`, … |
+| `captions.*` | Montserrat Black 96 px, highlight `#FFE600`, max 3 words | `censor: true` masks `censor_list` words |
+| `ingest.cookies_file` | `secrets/cookies.txt` | only used if the file exists |
+| `buffer.retain_s` | 600 | rolling ring buffer on disk: ~0.12 GB at 1080p30 (measured), up to ~0.7 GB for 9 Mbps 1080p60 |
+
+## Troubleshooting
+
+- **"Sign in to confirm you're not a bot".**
+  1. Export your YouTube cookies in Netscape format, with a browser extension such as "Get cookies.txt LOCALLY", to `secrets/cookies.txt`.
+  2. `secrets/` is gitignored, and clipbot never logs the cookie contents.
+  3. If YouTube still blocks you, install the PO-token provider plugin for yt-dlp (`bgutil-ytdlp-pot-provider`, see the yt-dlp wiki "PO Token Guide"), or set `ingest.proxy`.
+
+  Running from a cloud or datacenter IP triggers this check far more often than a home connection.
+- **yt-dlp errors after a YouTube change.** Run `clipbot doctor --update` (upgrades yt-dlp), then bump the pin in `pyproject.toml` so `uv sync` keeps the new version. Live chat and chat replay use clipbot's own innertube client (`ingest/chat_innertube.py`); chat-downloader is only a fallback.
+- **No ffmpeg / wrong ffmpeg.** clipbot looks on `PATH` first, then in the WinGet links and packages folders. It needs the `subtitles` (libass), `loudnorm` and `ebur128` filters; `doctor` names any that are missing.
+- **Encoder fallback.** `render.encoder: auto` uses the first hardware encoder that passes a 1-frame probe. If a hardware encode fails mid-run, that clip is re-encoded with libx264 and a warning is logged. To force software encoding, set `render.encoder: libx264`.
+- **Judge says "not logged in" or bills an API key.** Run `claude auth status`; it should show `authMethod: claude.ai`. clipbot removes API-key variables for the `claude_code` backend and starts the SDK with `setting_sources=[]`, so no settings file can switch it to an API key.
+- **Rate-limited.** Candidates are marked `deferred:rate_limited` in `candidates.jsonl`. After the reset, run `clipbot render <out>/_raw/<vid>/<cid>.pending.json`.
+- **CUDA / cuDNN DLL errors.** Run `uv sync --extra cuda`. Without a GPU, ASR falls back to `small` on CPU (int8).
+- **Captions in a non-Latin script show as boxes.** Montserrat only covers Latin scripts. Add a Noto Sans font for that script to `assets/fonts/` and set `captions.font`.
+
+## Tests
+
+```powershell
+uv run pytest                    # unit tests
+uv run pytest -m integration     # 10-min VOD slice end-to-end (fixture cached in tests/.fixtures; skipped offline)
+$env:CLIPBOT_LIVE_JUDGE=1; uv run pytest -m integration   # same, with the real judge instead of a recorded response
+```
+
+## License
+
+Montserrat is under the SIL Open Font License (`assets/fonts/OFL.txt`).

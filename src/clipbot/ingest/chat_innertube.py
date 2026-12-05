@@ -309,7 +309,7 @@ def to_event(off_ms: int | None, name: str, r: dict, start_utc: float | None) ->
 # ---------------------------------------------------------------- replay download
 
 def download_replay(video_id: str, out: Path, duration_s: float, cookies: Path | None = None,
-                    proxy: str | None = None, progress_every_s: float = 30.0) -> int:
+                    proxy: str | None = None, progress_every_s: float = 30.0, until_s: float | None = None) -> int:
     """Download the full chat replay ("Live chat replay" = all messages) to JSONL, ts = seconds from
     stream start. Sequential continuation walk: playerSeek continuations fall back to the *Top chat*
     view (measured: ~0.5 msg/s after a seek vs ~13 msg/s on the all-messages walk), so seeking/sharding
@@ -335,6 +335,8 @@ def download_replay(video_id: str, out: Path, duration_s: float, cookies: Path |
                 if ev is not None:
                     f.write(ev.to_json() + "\n")
                     n += 1
+            if until_s is not None and last is not None and last / 1000 > until_s:
+                break  # partial download (test fixtures)
             if time.time() - last_report > progress_every_s and last is not None:
                 last_report = time.time()
                 log.info("chat %s: %.0f%% (t=%.0fs, %d msgs, %.0fs elapsed)", video_id,

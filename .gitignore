@@ -8,6 +8,7 @@ buffer/
 cache/
 logs/
 eval/runs/
+tests/.fixtures/
 _raw/
 # python
 __pycache__/
