@@ -113,3 +113,39 @@ Bug found and fixed: render used output-side `-ss`, so filters ran on the raw fi
 All 13 accepted clips re-rendered in place with `clipbot render <sidecar>`:
 13/13 at 1080×1920 h264 yuv420p + AAC 48 kHz, 13.2–20.0 s, −14.2…−13.6 LUFS; frame strips at
 0/25/50/75 % in `eval/m4/*.jpg`, numbers in `eval/m4/checks.json`.
+
+## 2026-12-06 · M2 held-out check: RpYRP1PloN0 (11.9 h, never used for tuning)
+
+Run `eval/runs/m2-holdout`, tuned defaults, no judge: 357 candidates = **29.96/h** (tuning set 27.9/h,
+so the rate generalizes), max well under 40/h. Recall@10 point 0.2 / bin 1.0 vs chance 0.198 / 0.978:
+with 429 s heatmap bins (11.9 h / 100) the GT cannot separate detector from chance on a VOD this long.
+The full replay of 11.9 h with 671,543 chat messages took 27 s of wall time.
+
+## 2026-12-06 · M3b: recalibrated judge prompt — gate
+
+Prompt diff: explicit score anchors for a high-volume highlights channel (7–8 = "you would post it":
+goal/win/clutch with visible reaction, confrontation/security, punchline exchange, fan interaction with
+payoff, eruption at something on screen; 5–6 weak; 3–4 nothing pays off; 0–2 dead air/spam/ads) and
+`clip_worthy` = "you would post it (7+)". Accept rule and min_score 7 unchanged (spec §6.3).
+Run `eval/runs/m3b` (report in `eval/m3b/`), same 221 candidates, 221 judge calls ($0 actual).
+
+| | M3 (spec prompt) | M3b (recalibrated) |
+|---|---|---|
+| accepted | 13 (1.64/h) | **30 (3.79/h)** — per VOD 2.15 / 6.99 / 1.64 |
+| accepted recall@10 point / bin | 0.033 / 0.167 | **0.233 / 0.333** |
+| score ≥ 7 | 13 | 30 (12 of the old 13 kept); mean shift +0.71 on the same 219 candidates |
+| worker p50 / p95 | 9.5 / 21.7 s | 9.4 / 19.7 s |
+
+Threshold trade-off on M3b scores (score-only rule, for reference):
+
+| min score | clips/h | acc recall point | bin |
+|---|---|---|---|
+| 7 (default) | 3.8 | 0.233 | 0.333 |
+| 6 | 5.3 | 0.267 | 0.400 |
+| 5 | 9.3 | 0.367 | 0.567 |
+| 4 | 16.5 | 0.500 | 0.633 |
+
+Gate: accepted recall@10 ≥ 50% **not met**. Reaching 0.5 under the point rule needs ~16.5 clips/h,
+above A5's 3–10/h volume band; at the band's top (min 5, 9.3/h) the bin rule gives 0.567. The
+default stays at 7 (3.8/h) pending the user's 👍/👎 precision review (A5).
+M4 checks on all 30 clips: 30/30 at 1080×1920, 15.2–20.0 s, −14.2…−13.5 LUFS.

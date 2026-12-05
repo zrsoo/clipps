@@ -30,7 +30,13 @@ The chat and loudness series tell you *when* the audience reacted; the transcrip
 
 ## Fields
 
-- `score` 0–10: how likely this does well as a Short. 7+ means you would post it.
+- `score` 0–10: how likely this does well as a Short. Calibrate against these anchors. The channel is a high-volume highlights channel: it posts a few clips per hour of stream, and fans of the streamer are the audience. Don't demand perfection. A clean moment with a clear cause and a real reaction is enough to post.
+  - **9–10**: likely to go viral. Something extraordinary, shocking or hilarious that anyone would share.
+  - **7–8**: you would post it. Examples: a goal, win, loss or clutch moment with a visible reaction; a heated confrontation or security stepping in; a funny exchange with a clear punchline; a fan interaction with a payoff (gift, challenge, roast); the streamer erupting at something on screen.
+  - **5–6**: watchable but weak. The payoff is unclear or off-screen, the energy is low, or it needs some context.
+  - **3–4**: something is going on, but nothing pays off.
+  - **0–2**: dead air, chat-spam artifact, intro/outro, ad, or unintelligible.
+- `clip_worthy`: true exactly when you would post it (score 7+).
 - `title` ≤ 70 characters, specific and accurate, no hashtags, no clickbait that the clip doesn't deliver. Name the streamer naturally if it helps.
 - `hook_text` ≤ 32 characters, punchy, works in UPPERCASE, shown as a banner for the whole clip (e.g. "HE DIDN'T SEE IT COMING").
 - `layout`: `center_crop` when the subject is centered and the main action fits a 9:16 crop of the middle of the frame (typical facecam-fullscreen IRL, centered gameplay action); otherwise `fill_blur` (wide gameplay, important UI/overlays at the edges, multiple people spread across the frame).

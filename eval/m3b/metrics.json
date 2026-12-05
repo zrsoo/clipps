@@ -1,0 +1,457 @@
+{
+ "run": "20261206-001933",
+ "config_hash": "ccd92f8ae93e298c",
+ "judge": true,
+ "per_vod": {
+  "WwZx1LvNwas": {
+   "hours": 1.86,
+   "gt": [
+    {
+     "t": 6595.5599999999995,
+     "bin_start": 6562.08,
+     "bin_end": 6629.04,
+     "value": 1.0,
+     "rank": 1
+    },
+    {
+     "t": 2912.76,
+     "bin_start": 2879.28,
+     "bin_end": 2946.24,
+     "value": 0.6936320209640972,
+     "rank": 2
+    },
+    {
+     "t": 1707.48,
+     "bin_start": 1674.0,
+     "bin_end": 1740.96,
+     "value": 0.6268789674563932,
+     "rank": 3
+    },
+    {
+     "t": 1841.4,
+     "bin_start": 1807.92,
+     "bin_end": 1874.88,
+     "value": 0.41932538984625956,
+     "rank": 4
+    },
+    {
+     "t": 368.28,
+     "bin_start": 334.8,
+     "bin_end": 401.76,
+     "value": 0.34340317692735794,
+     "rank": 5
+    },
+    {
+     "t": 3180.6,
+     "bin_start": 3147.12,
+     "bin_end": 3214.08,
+     "value": 0.30378579001815553,
+     "rank": 6
+    },
+    {
+     "t": 6126.84,
+     "bin_start": 6093.36,
+     "bin_end": 6160.32,
+     "value": 0.2830424729895633,
+     "rank": 7
+    },
+    {
+     "t": 4921.5599999999995,
+     "bin_start": 4888.08,
+     "bin_end": 4955.04,
+     "value": 0.2808289759495886,
+     "rank": 8
+    },
+    {
+     "t": 3314.52,
+     "bin_start": 3281.04,
+     "bin_end": 3348.0,
+     "value": 0.2806860155064141,
+     "rank": 9
+    },
+    {
+     "t": 2109.24,
+     "bin_start": 2075.76,
+     "bin_end": 2142.72,
+     "value": 0.2763031831809829,
+     "rank": 10
+    }
+   ],
+   "candidates": 63,
+   "candidates_per_hour": 33.88,
+   "candidate_recall_point": 0.6,
+   "candidate_hits_point": [
+    1,
+    2,
+    3,
+    4,
+    8,
+    9
+   ],
+   "accepted_recall_point": 0.2,
+   "accepted_hits_point": [
+    2,
+    9
+   ],
+   "candidate_recall_bin": 0.8,
+   "candidate_hits_bin": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    7,
+    8,
+    9
+   ],
+   "accepted_recall_bin": 0.3,
+   "accepted_hits_bin": [
+    2,
+    4,
+    9
+   ],
+   "accepted": 4,
+   "accepted_per_hour": 2.15,
+   "judge_usd": 0.0,
+   "judge_usd_per_hour": 0.0,
+   "judge_calls": 63,
+   "worker_s_p50": 9.4,
+   "worker_s_p95": 16.7,
+   "status_counts": {
+    "rejected:judge": 59,
+    "accepted": 4
+   },
+   "title": "\ud83d\udd25LIT STREAM + IRL OHIO STATE VS TEXAS\ud83d\udd25",
+   "video_id": "WwZx1LvNwas",
+   "lag_final_s": 6.61,
+   "replay_wall_s": 152.76,
+   "clips_dir": "C:\\hustle\\clipps\\eval\\runs\\m3b\\clips\\2026-09-12\\IShowSpeed\\WwZx1LvNwas"
+  },
+  "EmzR_UZI5tQ": {
+   "hours": 3.006,
+   "gt": [
+    {
+     "t": 10767.89,
+     "bin_start": 10713.78,
+     "bin_end": 10822.0,
+     "value": 1.0,
+     "rank": 1
+    },
+    {
+     "t": 9577.470000000001,
+     "bin_start": 9523.36,
+     "bin_end": 9631.58,
+     "value": 0.8305416164049498,
+     "rank": 2
+    },
+    {
+     "t": 4382.91,
+     "bin_start": 4328.8,
+     "bin_end": 4437.02,
+     "value": 0.7227873608305336,
+     "rank": 3
+    },
+    {
+     "t": 6114.43,
+     "bin_start": 6060.32,
+     "bin_end": 6168.54,
+     "value": 0.6046115949517117,
+     "rank": 4
+    },
+    {
+     "t": 3625.37,
+     "bin_start": 3571.26,
+     "bin_end": 3679.48,
+     "value": 0.5908385745416235,
+     "rank": 5
+    },
+    {
+     "t": 5248.67,
+     "bin_start": 5194.56,
+     "bin_end": 5302.78,
+     "value": 0.5785399756015018,
+     "rank": 6
+    },
+    {
+     "t": 5465.110000000001,
+     "bin_start": 5411.0,
+     "bin_end": 5519.22,
+     "value": 0.5673542281683716,
+     "rank": 7
+    },
+    {
+     "t": 10118.57,
+     "bin_start": 10064.46,
+     "bin_end": 10172.68,
+     "value": 0.5386127143284674,
+     "rank": 8
+    },
+    {
+     "t": 7845.950000000001,
+     "bin_start": 7791.84,
+     "bin_end": 7900.06,
+     "value": 0.45153391097603185,
+     "rank": 9
+    },
+    {
+     "t": 9252.810000000001,
+     "bin_start": 9198.7,
+     "bin_end": 9306.92,
+     "value": 0.4368689009315979,
+     "rank": 10
+    }
+   ],
+   "candidates": 81,
+   "candidates_per_hour": 26.95,
+   "candidate_recall_point": 0.5,
+   "candidate_hits_point": [
+    2,
+    3,
+    4,
+    6,
+    7
+   ],
+   "accepted_recall_point": 0.4,
+   "accepted_hits_point": [
+    3,
+    4,
+    6,
+    7
+   ],
+   "candidate_recall_bin": 0.7,
+   "candidate_hits_bin": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    10
+   ],
+   "accepted_recall_bin": 0.5,
+   "accepted_hits_bin": [
+    3,
+    4,
+    5,
+    6,
+    7
+   ],
+   "accepted": 21,
+   "accepted_per_hour": 6.99,
+   "judge_usd": 0.0,
+   "judge_usd_per_hour": 0.0,
+   "judge_calls": 81,
+   "worker_s_p50": 10.5,
+   "worker_s_p95": 19.7,
+   "status_counts": {
+    "rejected:judge": 60,
+    "accepted": 21
+   },
+   "title": "The YouTube FIFA Creator Cup | Watch LIVE July 12 at 5 PM ET",
+   "video_id": "EmzR_UZI5tQ",
+   "lag_final_s": 2.47,
+   "replay_wall_s": 227.79,
+   "clips_dir": "C:\\hustle\\clipps\\eval\\runs\\m3b\\clips\\2026-07-12\\IShowSpeed\\EmzR_UZI5tQ"
+  },
+  "4FfnxFDr1rE": {
+   "hours": 3.056,
+   "gt": [
+    {
+     "t": 6435.585,
+     "bin_start": 6380.58,
+     "bin_end": 6490.59,
+     "value": 1.0,
+     "rank": 1
+    },
+    {
+     "t": 9845.895,
+     "bin_start": 9790.89,
+     "bin_end": 9900.9,
+     "value": 0.9841644081477097,
+     "rank": 2
+    },
+    {
+     "t": 1375.125,
+     "bin_start": 1320.12,
+     "bin_end": 1430.13,
+     "value": 0.8148289642966017,
+     "rank": 3
+    },
+    {
+     "t": 10395.945,
+     "bin_start": 10340.94,
+     "bin_end": 10450.95,
+     "value": 0.7487716229479563,
+     "rank": 4
+    },
+    {
+     "t": 6105.555,
+     "bin_start": 6050.55,
+     "bin_end": 6160.56,
+     "value": 0.5571660276985394,
+     "rank": 5
+    },
+    {
+     "t": 10835.985,
+     "bin_start": 10780.98,
+     "bin_end": 10890.99,
+     "value": 0.3583760860568857,
+     "rank": 6
+    },
+    {
+     "t": 4565.415,
+     "bin_start": 4510.41,
+     "bin_end": 4620.42,
+     "value": 0.2196571113783578,
+     "rank": 7
+    },
+    {
+     "t": 3795.3450000000003,
+     "bin_start": 3740.34,
+     "bin_end": 3850.35,
+     "value": 0.20320779269042938,
+     "rank": 8
+    },
+    {
+     "t": 1815.165,
+     "bin_start": 1760.16,
+     "bin_end": 1870.17,
+     "value": 0.20073544380354622,
+     "rank": 9
+    },
+    {
+     "t": 385.03499999999997,
+     "bin_start": 330.03,
+     "bin_end": 440.04,
+     "value": 0.199936033036387,
+     "rank": 10
+    }
+   ],
+   "candidates": 77,
+   "candidates_per_hour": 25.2,
+   "candidate_recall_point": 0.6,
+   "candidate_hits_point": [
+    2,
+    3,
+    5,
+    7,
+    9,
+    10
+   ],
+   "accepted_recall_point": 0.1,
+   "accepted_hits_point": [
+    3
+   ],
+   "candidate_recall_bin": 0.8,
+   "candidate_hits_bin": [
+    2,
+    3,
+    4,
+    5,
+    7,
+    8,
+    9,
+    10
+   ],
+   "accepted_recall_bin": 0.2,
+   "accepted_hits_bin": [
+    2,
+    3
+   ],
+   "accepted": 5,
+   "accepted_per_hour": 1.64,
+   "judge_usd": 0.0,
+   "judge_usd_per_hour": 0.0,
+   "judge_calls": 77,
+   "worker_s_p50": 8.8,
+   "worker_s_p95": 13.5,
+   "status_counts": {
+    "rejected:judge": 72,
+    "accepted": 5
+   },
+   "title": "irl stream Argentina \ud83c\udde6\ud83c\uddf7 Vs Switzerland \ud83c\udde8\ud83c\udded! World Cup Full Match\u26bd\ufe0f\ud83c\udf0d",
+   "video_id": "4FfnxFDr1rE",
+   "lag_final_s": 4.74,
+   "replay_wall_s": 164.98,
+   "clips_dir": "C:\\hustle\\clipps\\eval\\runs\\m3b\\clips\\2026-07-12\\IShowSpeed\\4FfnxFDr1rE"
+  }
+ },
+ "overall": {
+  "vods": 3,
+  "hours": 7.92,
+  "candidates_per_hour": 27.9,
+  "candidate_recall_point": 0.567,
+  "candidate_recall_bin": 0.767,
+  "accepted_recall_point": 0.233,
+  "accepted_recall_bin": 0.333,
+  "accepted_per_hour": 3.79,
+  "judge_usd": 0.0,
+  "judge_usd_per_hour": 0.0,
+  "judge_calls": 221,
+  "worker_s_p50_median": 9.4,
+  "worker_s_p95_max": 19.7
+ },
+ "config": {
+  "detect": {
+   "weights": {
+    "n_authors": 0.1,
+    "react": 0.4,
+    "loud": 0.45,
+    "sc_usd": 0.05
+   },
+   "trigger_hi": 1.0,
+   "trigger_lo": 0.5,
+   "onset_level": 0.5,
+   "peak_max_s": 20.0,
+   "cooldown_s": 30.0,
+   "warmup_s": 180.0,
+   "max_candidates_per_hour": 40,
+   "over_cap_step": 0.25,
+   "over_cap_decay_s": 600.0,
+   "pre_s": 30.0,
+   "post_s": 10.0,
+   "max_window_s": 60.0,
+   "ready_margin_s": 2.0,
+   "reaction_prior_s": 4.0,
+   "z_window_s": 300.0,
+   "z_exclude_s": 15.0,
+   "chat_smooth_s": 5,
+   "audio_smooth_s": 3,
+   "audio_only_threshold_bump": 1.0,
+   "max_queue": 5,
+   "lag": {
+    "refine_every_s": 120.0,
+    "window_s": 600.0,
+    "min_corr": 0.15,
+    "ema_alpha": 0.3,
+    "clamp_min_s": 2.0,
+    "clamp_max_s": 45.0,
+    "replay_max_lag_s": 15.0,
+    "replay_reaction_prior_s": 3.0
+   }
+  },
+  "judge": {
+   "backend": "claude_code",
+   "model": "claude-opus-5-5",
+   "sdk_model": "opus",
+   "effort": "medium",
+   "min_score": 7,
+   "min_len_s": 10.0,
+   "max_len_s": 20.0,
+   "max_calls_per_hour": 40,
+   "max_usd_per_day": 15.0,
+   "price_per_mtok": {
+    "input": 4.0,
+    "output": 20.0,
+    "cache_read": 0.2
+   },
+   "timeout_s": 90.0,
+   "sdk_timeout_s": 180.0,
+   "n_frames": 10,
+   "frame_width": 640,
+   "frame_quality": 80,
+   "max_chat_msgs": 150,
+   "recent_titles": 5
+  }
+ }
+}
