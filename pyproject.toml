@@ -1,0 +1,51 @@
+[project]
+name = "clipbot"
+version = "0.1.0"
+description = "Live YouTube stream clipper: detect moments, judge with Claude, render vertical Shorts"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "yt-dlp[default]==2026.11.23",
+    "chat-downloader>=0.2.8",
+    "httpx>=0.28",
+    "m3u8>=6.0",
+    "numpy>=2.1",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.7",
+    "pyyaml>=6.0",
+    "faster-whisper>=1.2",
+    "claude-agent-sdk>=0.1",
+    "anthropic>=0.70",
+    "pillow>=11.0",
+    "matplotlib>=3.9",
+]
+
+[project.optional-dependencies]
+cuda = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12>=9,<10"]
+
+[project.scripts]
+clipbot = "clipbot.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.3", "pytest-asyncio>=0.25"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+required-environments = [
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/clipbot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: needs network + ffmpeg (skipped offline)",
+]

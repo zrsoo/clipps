@@ -1,0 +1,232 @@
+"""Settings: clipbot.yaml + CLIPBOT_* env (nested with __), validated by pydantic."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, Field, field_validator
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ASSETS_DIR = REPO_ROOT / "assets"
+FONTS_DIR = ASSETS_DIR / "fonts"
+LEXICON_PATH = ASSETS_DIR / "lexicon.yaml"
+PROMPTS_DIR = Path(__file__).resolve().parent / "clip" / "prompts"
+
+
+class WatchCfg(BaseModel):
+    poll_s: float = 45.0
+    session_end_grace_s: float = 300.0  # 5 min of failed reconnects ends a session
+
+
+class BufferCfg(BaseModel):
+    dir: Path = Path("buffer")
+    retain_s: float = 600.0
+    segment_s: float = 2.0
+    min_coverage: float = 0.90
+
+
+class IngestCfg(BaseModel):
+    max_height: int = 1080
+    cookies_file: Path = Path("secrets/cookies.txt")
+    proxy: str | None = None
+    backoff_min_s: float = 2.0
+    backoff_max_s: float = 60.0
+    chat_unavailable_after_s: float = 60.0
+
+
+class LagCfg(BaseModel):
+    refine_every_s: float = 120.0
+    window_s: float = 600.0
+    min_corr: float = 0.15
+    ema_alpha: float = 0.3
+    clamp_min_s: float = 2.0
+    clamp_max_s: float = 45.0
+    replay_max_lag_s: float = 15.0
+    replay_reaction_prior_s: float = 3.0
+
+
+class DetectCfg(BaseModel):
+    weights: dict[str, float] = Field(
+        default_factory=lambda: {"n_authors": 0.40, "react": 0.35, "loud": 0.20, "sc_usd": 0.05}
+    )
+    trigger_hi: float = 3.0
+    trigger_lo: float = 1.0
+    onset_level: float = 1.5
+    peak_max_s: float = 20.0
+    cooldown_s: float = 60.0
+    warmup_s: float = 180.0
+    max_candidates_per_hour: int = 40
+    over_cap_step: float = 0.25
+    over_cap_decay_s: float = 600.0
+    pre_s: float = 30.0
+    post_s: float = 10.0
+    max_window_s: float = 60.0
+    ready_margin_s: float = 2.0
+    reaction_prior_s: float = 4.0
+    z_window_s: float = 300.0
+    z_exclude_s: float = 15.0
+    chat_smooth_s: int = 5
+    audio_smooth_s: int = 3
+    audio_only_threshold_bump: float = 1.0
+    max_queue: int = 5
+    lag: LagCfg = Field(default_factory=LagCfg)
+
+
+class PriceCfg(BaseModel):
+    input: float = 4.0
+    output: float = 20.0
+    cache_read: float = 0.20
+
+
+class JudgeCfg(BaseModel):
+    backend: Literal["claude_code", "api"] = "claude_code"
+    model: str = "claude-opus-5-5"  # api backend
+    sdk_model: str = "opus"  # claude_code backend
+    effort: Literal["low", "medium", "high", "max"] = "medium"
+    min_score: int = 7
+    min_len_s: float = 10.0
+    max_len_s: float = 20.0
+    max_calls_per_hour: int = 40
+    max_usd_per_day: float = 15.0
+    price_per_mtok: PriceCfg = Field(default_factory=PriceCfg)
+    timeout_s: float = 90.0
+    sdk_timeout_s: float = 180.0
+    n_frames: int = 10
+    frame_width: int = 640
+    frame_quality: int = 80
+    max_chat_msgs: int = 150
+    recent_titles: int = 5
+
+    @field_validator("max_len_s")
+    @classmethod
+    def _max_len(cls, v: float) -> float:
+        if not 5 <= v <= 59:
+            raise ValueError("judge.max_len_s must be within [5, 59]")
+        return v
+
+
+class AsrCfg(BaseModel):
+    model: str = "auto"  # auto | any faster-whisper model name
+    device: str = "auto"  # auto | cuda | cpu
+    compute_type: str = "auto"
+    min_word_prob: float = 0.25
+
+
+class RenderCfg(BaseModel):
+    encoder: str = "auto"
+    fps_max: int = 60
+    fg_zoom: float = 1.15
+    fg_center_y: int = 860
+    center_bias_x: float = 0.0
+    keep_rejected_raw: bool = False
+    crf: int = 20
+    x264_preset: str = "medium"
+    hw_bitrate: str = "12M"
+    hw_maxrate: str = "18M"
+    hw_bufsize: str = "24M"
+    audio_fade_s: float = 0.15
+    loudnorm_i: float = -14.0
+    loudnorm_tp: float = -1.0
+    loudnorm_lra: float = 11.0
+
+
+class CaptionsCfg(BaseModel):
+    font: str = "Montserrat-Black"  # file stem in assets/fonts
+    size: int = 96
+    highlight: str = "#FFE600"
+    max_words: int = 3
+    max_chars: int = 18
+    pause_break_s: float = 0.35
+    linger_s: float = 0.25
+    max_width_px: int = 900
+    side_margin_px: int = 90
+    center_crop_y: int = 1380
+    fill_blur_gap_px: int = 140
+    censor: bool = False
+    censor_list: list[str] = Field(default_factory=list)
+    hook_font: str = "Montserrat-ExtraBold"
+    hook_size: int = 64
+    hook_y: int = 250
+    hook_wrap_chars: int = 20
+    fallback_font: str = "NotoSans-Bold"  # non-Latin scripts, used if present
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="CLIPBOT_", env_nested_delimiter="__", extra="ignore")
+
+    channels: list[str] = Field(default_factory=lambda: ["@IShowSpeed", "@adinross"])
+    output_dir: Path = Path("clips")
+    cache_dir: Path = Path("cache")
+    logs_dir: Path = Path("logs")
+    ffmpeg_path: Path | None = None
+    workers: int | Literal["auto"] = "auto"
+    watch: WatchCfg = Field(default_factory=WatchCfg)
+    buffer: BufferCfg = Field(default_factory=BufferCfg)
+    ingest: IngestCfg = Field(default_factory=IngestCfg)
+    detect: DetectCfg = Field(default_factory=DetectCfg)
+    judge: JudgeCfg = Field(default_factory=JudgeCfg)
+    asr: AsrCfg = Field(default_factory=AsrCfg)
+    render: RenderCfg = Field(default_factory=RenderCfg)
+    captions: CaptionsCfg = Field(default_factory=CaptionsCfg)
+
+    _yaml_path: Path | None = None
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        # precedence: explicit overrides (init) > CLIPBOT_* env > clipbot.yaml > defaults
+        return (init_settings, env_settings, _YamlSource(settings_cls))
+
+    @property
+    def n_workers(self) -> int:
+        if self.workers == "auto":
+            return max(1, (os.cpu_count() or 4) // 4)
+        return max(1, int(self.workers))
+
+    def config_hash(self) -> str:
+        blob = json.dumps(self.model_dump(mode="json"), sort_keys=True).encode()
+        return hashlib.sha256(blob).hexdigest()[:16]
+
+    def resolve(self, p: Path) -> Path:
+        """Relative paths are relative to the current working directory."""
+        return p if p.is_absolute() else (Path.cwd() / p)
+
+
+_YAML_DATA: dict[str, Any] = {}
+
+
+class _YamlSource(PydanticBaseSettingsSource):
+    def get_field_value(self, field: Any, field_name: str) -> tuple[Any, str, bool]:
+        return _YAML_DATA.get(field_name), field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        return dict(_YAML_DATA)
+
+
+def load_settings(path: Path | None = None, overrides: dict[str, Any] | None = None) -> Settings:
+    """Load clipbot.yaml (explicit path, else ./clipbot.yaml if present), CLIPBOT_* env, overrides."""
+    global _YAML_DATA
+    if path is None and Path("clipbot.yaml").exists():
+        path = Path("clipbot.yaml")
+    data: dict[str, Any] = {}
+    if path is not None:
+        with open(path, encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+    _YAML_DATA = data
+    try:
+        s = Settings(**(overrides or {}))
+    finally:
+        _YAML_DATA = {}
+    s._yaml_path = path
+    return s

@@ -1,0 +1,30 @@
+# Copy to clipbot.yaml and edit. Env overrides: CLIPBOT_<SECTION>__<KEY>=value
+channels: ["@IShowSpeed", "@adinross"]
+output_dir: ./clips
+watch: {poll_s: 45}
+buffer: {dir: ./buffer, retain_s: 600, segment_s: 2}
+ingest: {max_height: 1080, cookies_file: secrets/cookies.txt, proxy: null}   # cookies used only if present
+detect:
+  weights: {n_authors: 0.40, react: 0.35, loud: 0.20, sc_usd: 0.05}
+  trigger_hi: 3.0
+  trigger_lo: 1.0
+  cooldown_s: 60
+  warmup_s: 180
+  max_candidates_per_hour: 40
+  pre_s: 30
+  post_s: 10
+  reaction_prior_s: 4
+judge:
+  backend: claude_code            # claude_code | api
+  model: claude-opus-5-5          # api backend; claude_code backend uses "opus"
+  effort: medium
+  min_score: 7
+  min_len_s: 10
+  max_len_s: 20
+  max_calls_per_hour: 40
+  max_usd_per_day: 15
+  price_per_mtok: {input: 4.0, output: 20.0, cache_read: 0.20}
+asr: {model: auto, device: auto}
+render: {encoder: auto, fps_max: 60, fg_zoom: 1.15, keep_rejected_raw: false}
+captions: {font: Montserrat-Black, size: 96, highlight: "#FFE600", max_words: 3, censor: false, censor_list: []}
+workers: auto

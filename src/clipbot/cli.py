@@ -1,0 +1,126 @@
+"""clipbot CLI: watch | replay | eval | review | render | doctor."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .config import load_settings
+
+
+def _hms(s: str | None) -> float | None:
+    if s is None:
+        return None
+    parts = [float(p) for p in s.split(":")]
+    v = 0.0
+    for p in parts:
+        v = v * 60 + p
+    return v
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="clipbot", description="Live YouTube stream → vertical Shorts")
+    p.add_argument("--config", type=Path, default=None, help="clipbot.yaml (default ./clipbot.yaml if present)")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    d = sub.add_parser("doctor", help="check ffmpeg/libass, encoder, fonts, yt-dlp, ASR model, Claude auth")
+    d.add_argument("--update", action="store_true", help="upgrade yt-dlp")
+    d.add_argument("--quick", action="store_true", help="skip network, model load and judge ping")
+    d.add_argument("--json", type=Path, default=None, help="also write results as JSON")
+
+    sub.add_parser("watch", help="long-running live mode (all configured channels)")
+
+    r = sub.add_parser("replay", help="run the pipeline on a past stream VOD + chat replay")
+    r.add_argument("source", help="VOD URL, video id, or local file")
+    r.add_argument("--speed", default="max", help="max | 1 (real time) | any float multiplier")
+    r.add_argument("--start", default=None, help="HH:MM:SS offset into the VOD")
+    r.add_argument("--end", default=None, help="HH:MM:SS offset into the VOD")
+    r.add_argument("--chat", type=Path, default=None, help="chat replay JSONL (for local files)")
+    r.add_argument("--no-judge", action="store_true", help="stop after candidate detection")
+    r.add_argument("--no-render", action="store_true", help="judge but do not render")
+    r.add_argument("--out", type=Path, default=None, help="override output_dir")
+    r.add_argument("--features-png", type=Path, default=None, help="plot feature series to PNG at the end")
+
+    e = sub.add_parser("eval", help="run the eval set and report recall/precision/cost")
+    e.add_argument("--vods", type=Path, default=Path("eval/vods.txt"))
+    e.add_argument("--out", type=Path, default=None)
+    e.add_argument("--no-judge", action="store_true", help="candidates only (pre-judge eval)")
+    e.add_argument("--limit", type=int, default=None, help="use only the first N VODs")
+    e.add_argument("--reuse", type=Path, default=None, help="reuse candidates from a previous run dir")
+
+    v = sub.add_parser("review", help="local review UI at http://127.0.0.1:8765, writes labels.jsonl")
+    v.add_argument("--dir", type=Path, default=None, help="eval run dir (default: latest under eval/runs)")
+    v.add_argument("--port", type=int, default=8765)
+    v.add_argument("--no-browser", action="store_true")
+
+    rd = sub.add_parser("render", help="re-render, or judge-then-render, a stored candidate")
+    rd.add_argument("candidate", type=Path, help="candidate .json (sidecar or deferred candidate record)")
+    rd.add_argument("--judge", action="store_true", help="run the judge first (deferred/rejected:budget candidates)")
+    rd.add_argument("--layout", choices=["center_crop", "fill_blur"], default=None)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    import os
+
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+    args = build_parser().parse_args(argv)
+    s = load_settings(args.config)
+    from .logs import setup_logging
+    from .media import set_ffmpeg_dir
+
+    set_ffmpeg_dir(s.ffmpeg_path)
+    setup_logging(s.resolve(s.logs_dir), verbose=args.verbose)
+    if s.judge.backend == "claude_code":
+        from .claude_env import sanitize_env_for_claude_code
+
+        sanitize_env_for_claude_code()
+
+    if args.cmd == "doctor":
+        from .doctor import print_checks, run_doctor
+
+        checks, summary = run_doctor(s, update=args.update, quick=args.quick)
+        print_checks(checks)
+        if args.json:
+            args.json.parent.mkdir(parents=True, exist_ok=True)
+            args.json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        return 0 if all(c.status != "FAIL" for c in checks) else 1
+
+    if args.cmd == "watch":
+        from .live import run_watch
+
+        return run_watch(s)
+
+    if args.cmd == "replay":
+        from .pipeline import run_replay
+
+        overrides_out = args.out
+        return run_replay(
+            s, args.source, speed=args.speed, start_s=_hms(args.start), end_s=_hms(args.end),
+            chat_path=args.chat, judge=not args.no_judge, render=not args.no_render,
+            out_dir=overrides_out, features_png=args.features_png,
+        )
+
+    if args.cmd == "eval":
+        from .eval.runner import run_eval
+
+        return run_eval(s, args.vods, out=args.out, judge=not args.no_judge, limit=args.limit, reuse=args.reuse)
+
+    if args.cmd == "review":
+        from .eval.review_server import serve
+
+        return serve(s, args.dir, port=args.port, open_browser=not args.no_browser)
+
+    if args.cmd == "render":
+        from .rerender import rerender
+
+        return rerender(s, args.candidate, judge=args.judge, layout=args.layout)
+
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

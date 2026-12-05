@@ -1,0 +1,37 @@
+# Reaction lexicon for chat scoring (SPEC §5.1). Editable.
+# tokens: matched case-insensitively as whole tokens (emoji: as substrings, counted once per message).
+# patterns: regexes matched against the whole message (case-insensitive), counted once per message.
+tokens:
+  "💀": 2
+  "😭": 2
+  "🤣": 1.5
+  "😂": 1
+  "🔥": 0.5
+  "😱": 1
+  "🤯": 1
+  "LMAO": 2
+  "LMFAO": 2.5
+  "LOL": 0.5
+  "CLIP": 3
+  "W": 0.5
+  "L": 0.5
+  "BRO": 0.5
+  "WTF": 1.5
+  "OMG": 1
+  "DEAD": 1
+  "CRAZY": 0.5
+  "INSANE": 0.5
+  "BRUH": 0.5
+phrases:
+  "CLIP IT": 4
+  "CLIP THAT": 4
+patterns:
+  "\\bNAH+H\\b": 2          # NAHH, NAHHHH...
+  "\\?!+|!\\?+": 0.5       # ?! / !?
+  "\\bAY+O+\\b": 1          # AYOOO
+  "\\bHA(HA)+H?\\b": 0.5
+bonus:
+  all_caps_min_letters: 5   # all-caps message with >= N letters
+  all_caps: 0.5
+  repeat_run_len: 4         # any character repeated >= N times in a row
+  repeat_run: 0.5
