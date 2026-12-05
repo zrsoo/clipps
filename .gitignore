@@ -1,0 +1,22 @@
+# secrets
+secrets/
+cookies*.txt
+.env
+# runtime data
+clips/
+buffer/
+cache/
+logs/
+eval/runs/
+_raw/
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+# os
+.DS_Store
+Thumbs.db
