@@ -1,0 +1,172 @@
+"""Render (SPEC §7): 1080x1920 H.264, layout (center_crop | fill_blur), burned ASS captions + hook,
+two-pass loudnorm to -14 LUFS, 0.15s audio fades, thumbnail at peak, atomic writes."""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+from .. import media
+from ..config import FONTS_DIR, Settings
+from ..store import atomic_write_bytes
+from .captions import W, H, build_ass, font_info
+
+log = logging.getLogger(__name__)
+
+
+def source_info(path: Path) -> dict:
+    pr = media.probe(path)
+    v = next(s for s in pr["streams"] if s["codec_type"] == "video")
+    num, den = (v.get("avg_frame_rate") or v.get("r_frame_rate") or "30/1").split("/")
+    fps = float(num) / float(den or 1) if float(den or 1) else 30.0
+    return {"w": int(v["width"]), "h": int(v["height"]), "fps": fps,
+            "has_audio": any(s["codec_type"] == "audio" for s in pr["streams"])}
+
+
+def fg_geometry(src_w: int, src_h: int, fg_zoom: float, center_y: int) -> tuple[int, int]:
+    """fill_blur foreground: (height, top y) after scaling to width 1080*fg_zoom and cropping to 1080 wide."""
+    sw = round(W * fg_zoom / 2) * 2
+    sh = round(sw * src_h / src_w / 2) * 2
+    return sh, center_y - sh // 2
+
+
+def video_filter(layout: str, si: dict, s: Settings) -> tuple[str, int]:
+    """Returns (filtergraph from [0:v] to [v], caption_y)."""
+    r = s.render
+    fps = f",fps={s.render.fps_max}" if si["fps"] > s.render.fps_max + 0.5 else ""
+    if layout == "center_crop":
+        bias = r.center_bias_x
+        x = f"max(0\\,min(iw-ow\\,(iw-ow)/2+{bias}*iw))"
+        g = (f"[0:v]crop=w=trunc(ih*9/16/2)*2:h=ih:x={x}:y=0,scale={W}:{H}:flags=lanczos,setsar=1{fps}[base]")
+        cap_y = s.captions.center_crop_y
+    else:
+        sw = round(W * r.fg_zoom / 2) * 2
+        fh, top = fg_geometry(si["w"], si["h"], r.fg_zoom, r.fg_center_y)
+        g = (f"[0:v]split=2[b0][f0];"
+             f"[b0]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},gblur=sigma=30,"
+             f"eq=brightness=-0.15[bg];"
+             f"[f0]scale={sw}:-2:flags=lanczos,crop={W}:ih:(iw-{W})/2:0[fg];"
+             f"[bg][fg]overlay=x=0:y={top},setsar=1{fps}[base]")
+        cap_y = min(H - 160, top + fh + s.captions.fill_blur_gap_px)
+    return g, cap_y
+
+
+def measure_loudness(path: Path, ss: float, dur: float, s: Settings) -> dict:
+    r = s.render
+    cp = media.run([media.ffmpeg(), "-hide_banner", "-nostdin", "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", path,
+                    "-vn", "-af", f"loudnorm=I={r.loudnorm_i}:TP={r.loudnorm_tp}:LRA={r.loudnorm_lra}:print_format=json",
+                    "-f", "null", "-"], timeout=300)
+    err = cp.stderr.decode("utf-8", "replace")
+    m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", err, re.S)
+    if not m:
+        raise media.FFmpegError("loudnorm measure: no JSON")
+    return json.loads(m.group(0))
+
+
+def integrated_lufs(path: Path) -> float | None:
+    cp = media.run([media.ffmpeg(), "-hide_banner", "-nostdin", "-i", path, "-vn", "-af", "ebur128=peak=true",
+                    "-f", "null", "-"], timeout=300, check=False)
+    err = cp.stderr.decode("utf-8", "replace")
+    m = re.findall(r"I:\s+(-?[\d.]+) LUFS", err)
+    return float(m[-1]) if m else None
+
+
+async def render_clip(sess, job, dec, fin, asr: dict, base_path: Path | None = None) -> dict:
+    """Render the accepted clip; returns paths + render info for the candidate record.
+    base_path (no suffix) overwrites an existing clip's files instead of allocating a new name."""
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, _render_sync, sess, job, dec, fin, asr, base_path)
+
+
+def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) -> dict:
+    s: Settings = sess.s
+    c = job.cand
+    raw = Path(job.raw_path)
+    ws_file = c.window_start_utc - job.raw_start_utc + job.raw_video_offset  # file time of window t=0
+    ss = ws_file + fin.start_s
+    dur = fin.end_s - fin.start_s
+    si = source_info(raw)
+    layout = dec.layout
+    enc, _ = media.detect_encoder(s.render.encoder)
+    graph, cap_y = video_filter(layout, si, s)
+    # captions from window words shifted to clip time; trim error <= 1 frame (< 50 ms) → reuse words
+    frame_err_ms = 1000.0 / max(1.0, min(si["fps"], s.render.fps_max))
+    words = []
+    if frame_err_ms < 50:
+        for sg in asr.get("segments", []):
+            for w in sg.get("words", []):
+                if w["end"] > fin.start_s and w["start"] < fin.end_s:
+                    words.append({**w, "start": w["start"] - fin.start_s, "end": w["end"] - fin.start_s})
+        cap_source = "window_words"
+    else:
+        from .asr import transcribe_file
+
+        a2 = transcribe_file(str(raw), ss, dur)
+        words = [w for sg in a2["segments"] for w in sg["words"]]
+        cap_source = "rerun_asr"
+    ass, cap_stats = build_ass(words, dur, s.captions, cap_y, dec.hook_text, s.asr.min_word_prob)
+    base = base_path or sess.store.clip_base(c.peak_utc, dec.title)
+    out_mp4, out_json, out_jpg = base.with_suffix(".mp4"), base.with_suffix(".json"), base.with_suffix(".jpg")
+    tmpdir = Path(tempfile.mkdtemp(prefix="clipbot_render_"))
+    try:
+        (tmpdir / "captions.ass").write_text(ass, encoding="utf-8")
+        fonts = tmpdir / "fonts"
+        fonts.mkdir()
+        for stem in {s.captions.font, s.captions.hook_font}:
+            shutil.copy(font_info(stem)[1], fonts / f"{stem}.ttf")
+        r = s.render
+        af = None
+        lufs_in = None
+        if si["has_audio"]:
+            ln = measure_loudness(raw, ss, dur, s)
+            lufs_in = float(ln["input_i"]) if ln["input_i"] not in ("-inf", "inf") else None
+            fade = r.audio_fade_s
+            af = (f"[0:a]loudnorm=I={r.loudnorm_i}:TP={r.loudnorm_tp}:LRA={r.loudnorm_lra}"
+                  f":measured_I={ln['input_i']}:measured_TP={ln['input_tp']}:measured_LRA={ln['input_lra']}"
+                  f":measured_thresh={ln['input_thresh']}:offset={ln['target_offset']}:linear=true,"
+                  f"aresample=48000,afade=t=in:st=0:d={fade},afade=t=out:st={max(0.0, dur - fade):.3f}:d={fade}[a]")
+        fg = graph + ";[base]subtitles=captions.ass:fontsdir=fonts[v]" + (";" + af if af else "")
+        tmp_out = tmpdir / "out.mp4"
+        # input-side seek: filter time (captions, fades) starts at 0 = clip start; with re-encoding ffmpeg
+        # decodes from the previous keyframe and drops frames before ss, so the cut stays frame-accurate
+        cmd = [media.ffmpeg(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+               "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(raw), "-filter_complex", fg, "-map", "[v]"]
+        if af:
+            cmd += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
+        cmd += enc.args(r.crf, r.x264_preset, r.hw_bitrate, r.hw_maxrate, r.hw_bufsize)
+        cmd += ["-movflags", "+faststart", "out.mp4"]
+        cp = media.subprocess.run(cmd, capture_output=True, cwd=tmpdir, timeout=600,
+                                  creationflags=media.CREATE_NO_WINDOW)
+        if cp.returncode != 0 and enc.hardware:  # hardware encoder hiccup → software fallback
+            log.warning("render with %s failed (%s); retrying libx264", enc.name, cp.stderr[-300:])
+            enc = media.Encoder("libx264")
+            cmd = cmd[: cmd.index("-c:v")] + enc.args(r.crf, r.x264_preset) + ["-movflags", "+faststart", "out.mp4"]
+            cp = media.subprocess.run(cmd, capture_output=True, cwd=tmpdir, timeout=900,
+                                      creationflags=media.CREATE_NO_WINDOW)
+        if cp.returncode != 0:
+            raise media.FFmpegError(cp.stderr.decode("utf-8", "replace")[-2000:])
+        peak_rel = min(max(0.0, fin.peak_s - fin.start_s), max(0.0, dur - 0.05))
+        thumb = tmpdir / "thumb.jpg"
+        media.run([media.ffmpeg(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", f"{peak_rel:.3f}",
+                   "-i", tmp_out, "-frames:v", "1", "-q:v", "2", thumb], timeout=60)
+        pr = media.probe(tmp_out)
+        v = next(x for x in pr["streams"] if x["codec_type"] == "video")
+        lufs_out = integrated_lufs(tmp_out) if af else None
+        atomic_write_bytes(out_jpg, thumb.read_bytes())
+        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+        tmp_final = out_mp4.with_name(out_mp4.name + ".tmp")
+        shutil.move(str(tmp_out), tmp_final)
+        tmp_final.replace(out_mp4)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    render = {"layout": layout, "encoder": enc.name, "lufs": lufs_out, "lufs_in": lufs_in,
+              "width": int(v["width"]), "height": int(v["height"]), "duration": float(pr["format"]["duration"]),
+              "src": f"{si['w']}x{si['h']}@{si['fps']:.2f}", "caption_y": cap_y, "captions": cap_stats,
+              "caption_source": cap_source, "trim_error_bound_ms": round(frame_err_ms, 1)}
+    return {"clip_path": str(out_mp4), "sidecar_path": str(out_json), "thumb_path": str(out_jpg), "render": render,
+            "final_words": words}

@@ -1,0 +1,180 @@
+"""ClipWorker: raw window → ASR → frames → judge (budget-guarded) → post-validate → render → store."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+import time
+from pathlib import Path
+
+from ..gpu import pick_asr
+from ..logs import event
+from ..store import atomic_write_json, local_dt
+from .asr import AsrPool, all_words
+from .frames import sample_frames
+from .judge import (BudgetGuard, JudgeError, JudgeInput, RateLimited, Refused, make_judge, post_validate,
+                    stratified_chat, truncate_fields)
+
+log = logging.getLogger(__name__)
+
+
+class ClipWorker:
+    def __init__(self, sess):
+        self.sess = sess
+        self.s = sess.s
+        self.asr: AsrPool | None = None
+        self.judge = make_judge(self.s.judge, sess.store.raw_dir / "_judge_tmp")
+        clk = getattr(sess, "clock", None)  # replay: content clock; live: wall clock
+        self.budget = BudgetGuard(self.s.judge, clock=clk.now if clk else time.time)
+        self.recent_titles: list[str] = []
+        self.render_enabled = sess.render_enabled
+
+    async def start(self) -> None:
+        model, device, ct = pick_asr(self.s.asr.model, self.s.asr.device, self.s.asr.compute_type)
+        self.asr = AsrPool(model, device, ct, self.s.n_workers)
+        event(log, f"clip workers: {self.s.n_workers}, ASR {self.asr.desc}, judge backend {self.s.judge.backend}",
+              console=True)
+
+    async def close(self) -> None:
+        if self.asr:
+            self.asr.close()
+
+    # ------------------------------------------------------------------ input
+    def build_input(self, job, asr: dict, frames) -> JudgeInput:
+        sess, c = self.sess, job.cand
+        w0, w1 = c.window_start_utc, c.window_end_utc
+        L = w1 - w0
+        lag = float(c.features_snapshot.get("lag_s", sess.s.detect.reaction_prior_s))
+        msgs = [(e.ts_utc - lag - w0, e.text) for e in sess.chat_between(w0 + lag, w1 + lag) if e.text.strip()]
+        chat = [f"[t={t:.0f}s] {x[:200]}" for t, x in stratified_chat(msgs, self.s.judge.max_chat_msgs)]
+        n_auth = [int(v) for v in sess.chat.shifted("n_authors", w0, w1, lag)]
+        loud = [(-96.0 if math.isnan(v) else float(v)) for v in sess.audio.loud.range(math.floor(w0), math.floor(w1))]
+        tr = [f"[t={g['start']:.1f}s] {g['text']}" for g in asr.get("segments", [])]
+        return JudgeInput(
+            candidate_id=c.id, channel=sess.channel, stream_title=sess.title, window_len_s=round(L, 2),
+            trigger_s=round(c.peak_utc - w0, 1), onset_s=round(c.onset_utc - w0, 1), transcript_lines=tr,
+            chat_lines=chat, n_authors=n_auth, loud=loud, recent_titles=self.recent_titles[-self.s.judge.recent_titles:],
+            min_len_s=self.s.judge.min_len_s, max_len_s=self.s.judge.max_len_s, frames=frames)
+
+    # ------------------------------------------------------------------ main
+    async def process(self, job) -> dict:
+        s, sess, c = self.s, self.sess, job.cand
+        t_start = time.time()
+        L = c.window_end_utc - c.window_start_utc
+        ft0 = c.window_start_utc - job.raw_start_utc + job.raw_video_offset
+        tm = job.timings
+        t = time.time()
+        asr = await self.asr.transcribe(job.raw_path, ft0, L)
+        tm["asr_s"] = round(time.time() - t, 2)
+        t = time.time()
+        frames = await sample_frames(job.raw_path, ft0, L, s.judge.n_frames, s.judge.frame_width, s.judge.frame_quality)
+        tm["frames_s"] = round(time.time() - t, 2)
+        inp = self.build_input(job, asr, frames)
+        return await self.judge_and_render(job, inp, asr, t_start)
+
+    async def judge_and_render(self, job, inp: JudgeInput, asr: dict, t_start: float | None = None,
+                               base_path: Path | None = None) -> dict:
+        """Budget check → judge → post-validate → render → sidecar. Shared by the live/replay worker and
+        `clipbot render --judge`. `base_path` re-renders onto existing clip paths."""
+        s, sess, c = self.s, self.sess, job.cand
+        t_start = t_start or time.time()
+        L = c.window_end_utc - c.window_start_utc
+        tm = job.timings
+        base = {"asr_language": asr.get("language"), "transcript_words": len(all_words(asr))}
+
+        blocked = self.budget.check()
+        if blocked:
+            self._save_pending(job, inp, asr, blocked)
+            return {**base, "status": blocked, "note": "judge budget/limit; raw window kept for `clipbot render --judge`"}
+        t = time.time()
+        try:
+            res = await self.judge.decide(inp)
+        except RateLimited as e:
+            self.budget.rate_limited(e.resets_at)
+            self._save_pending(job, inp, asr, "deferred:rate_limited")
+            event(log, f"judge rate-limited until {e.resets_at}: deferring", console=True, level=logging.WARNING)
+            return {**base, "status": "deferred:rate_limited", "note": str(e)}
+        except Refused as e:
+            self.budget.record_call(0.0)
+            return {**base, "status": "rejected:refusal", "note": str(e)}
+        except JudgeError as e:
+            tm["judge_s"] = round(time.time() - t, 2)
+            return {**base, "status": "rejected:judge_error", "note": str(e)}
+        tm["judge_s"] = round(time.time() - t, 2)
+        self.budget.record_call(res.cost_usd)
+        dec = truncate_fields(res.decision)
+        fin = post_validate(dec, L, all_words(asr), s.judge, asr.get("segments"))
+        judge_rec = {**dec.model_dump(), "model": res.model, "usage": res.usage, "cost_usd": res.cost_usd,
+                     "notional_cost_usd": res.notional_cost_usd, "attempts": res.attempts,
+                     "duration_s": round(res.duration_s, 2), "final": fin.__dict__}
+        rec = {**base, "judge": judge_rec, "cost_usd": res.cost_usd,
+               "final_start_utc": c.window_start_utc + fin.start_s, "final_end_utc": c.window_start_utc + fin.end_s,
+               "vod_t": None}
+        if getattr(sess, "replay_info", None):
+            rec["vod_t"] = c.window_start_utc + fin.start_s - sess.replay_info["start_utc"]
+        ts = local_dt(c.peak_utc).strftime("%H:%M:%S")
+        if not fin.accept:
+            tm["worker_s"] = round(time.time() - t_start, 2)
+            event(log, f"[{sess.channel.lstrip('@')} {ts}] {c.id} S={c.score_max:.1f} → REJECT {dec.score}/10 "
+                       f"({fin.reason}) \"{dec.title}\" judge {res.duration_s:.0f}s", console=True)
+            return {**rec, "status": "rejected:judge", "note": fin.reason, "console_logged": True}
+        self.recent_titles.append(dec.title)
+        self._save_pending(job, inp, asr, "accepted", suffix="job", judge=judge_rec)
+        if self.render_enabled:
+            from .render import render_clip
+
+            t = time.time()
+            out = await render_clip(sess, job, dec, fin, asr, base_path)
+            tm["render_s"] = round(time.time() - t, 2)
+            rec.update(out)
+        tm["worker_s"] = round(time.time() - t_start, 2)
+        rec["latency"] = self._latency(job)
+        if rec.get("sidecar_path"):
+            self._finish_sidecar(rec, job, dec, fin, asr)
+        ready = rec["latency"].get("total_from_peak_s")
+        event(log, f"[{sess.channel.lstrip('@')} {ts}] {c.id} S={c.score_max:.1f} → ACCEPT {dec.score}/10 "
+                   f"\"{dec.title}\" {fin.end_s - fin.start_s:.1f}s"
+                   + (f" ready in {ready:.0f}s" if ready is not None and sess.mode == 'live' else "")
+                   + f" (${res.cost_usd:.2f})", console=True)
+        return {**rec, "status": "accepted", "console_logged": True}
+
+    def _latency(self, job) -> dict:
+        c, tm = job.cand, job.timings
+        lat = {"judge_s": tm.get("judge_s"), "render_s": tm.get("render_s"), "worker_s": tm.get("worker_s")}
+        if self.sess.mode == "live":
+            emitted = c.features_snapshot.get("emitted_at_utc")
+            lat["trigger_s"] = round(emitted - c.peak_utc, 2) if emitted else None
+            lat["ready_s"] = round((job.ready_wall or 0) - job.emitted_wall, 2)
+            lat["total_from_peak_s"] = round(time.time() - c.peak_utc, 2)
+        return lat
+
+    def _finish_sidecar(self, rec, job, dec, fin, asr) -> None:
+        c, sess = job.cand, self.sess
+        vid = sess.video_id
+        t_link = int(rec["vod_t"]) if rec.get("vod_t") is not None else None
+        side = {
+            "candidate_id": c.id, "video_id": vid,
+            "stream_url_at_t": f"https://youtu.be/{vid}?t={t_link}" if t_link is not None else f"https://youtu.be/{vid}",
+            "onset_utc": c.onset_utc, "peak_utc": c.peak_utc, "window": [c.window_start_utc, c.window_end_utc],
+            "final_start_utc": rec["final_start_utc"], "final_end_utc": rec["final_end_utc"],
+            "duration": round(fin.end_s - fin.start_s, 3), "score_max": c.score_max,
+            "judge": rec["judge"], "transcript_words": rec.get("final_words", []), "latency": rec["latency"],
+            "render": rec.get("render", {}), "features": c.features_snapshot,
+        }
+        atomic_write_json(Path(rec["sidecar_path"]), side)
+
+    def _save_pending(self, job, inp: JudgeInput, asr: dict, status: str, suffix: str = "pending",
+                      judge: dict | None = None) -> None:
+        """Everything `clipbot render [--judge]` needs later (the raw window is kept alongside).
+        <cid>.pending.json for budget/rate-limited candidates, <cid>.job.json for accepted ones."""
+        c = job.cand
+        p = self.sess.store.raw_dir / f"{c.id}.{suffix}.json"
+        atomic_write_json(p, {
+            "judge": judge,
+            "status": status, "candidate": c.to_dict(), "raw_path": str(job.raw_path),
+            "raw_start_utc": job.raw_start_utc, "raw_video_offset": job.raw_video_offset,
+            "judge_input": inp.to_json(), "asr": asr, "channel": self.sess.channel, "title": self.sess.title,
+            "video_id": self.sess.video_id, "store_dir": str(self.sess.store.dir),
+            "replay_start_utc": (getattr(self.sess, "replay_info", None) or {}).get("start_utc"),
+        })

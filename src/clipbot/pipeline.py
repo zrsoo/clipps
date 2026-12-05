@@ -167,6 +167,7 @@ def replay_session(s: Settings, source: str, *, speed: str = "max", start_s: flo
 
     attach_detection(sess, replay=True)
     clock = VirtualClock(t0, None if speed == "max" else float(speed))
+    sess.clock = clock  # type: ignore[attr-defined]  # judge budget window runs on content time
     chat = ReplayChatSource(info["chat_events"])
     if not info["chat_events"]:
         sess.chat_available = False

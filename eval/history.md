@@ -73,3 +73,43 @@ Gate (SPEC §12 M2: candidate recall@10 ≥ 70% on 3 VODs, ≤ 40 candidates/h):
   by firing many overlapping windows, i.e. by spamming the judge.
 
 Held-out check pending: RpYRP1PloN0 (12 h) was not used for tuning.
+
+## 2026-12-05 · M3 judge run (claude_code backend, Opus) — gate
+
+Run `eval/runs/m3` (copied to `eval/m3/report.md`). Same 3 VODs / 221 candidates; 219 judged
+(2 dropped at stream end). Judge prompt `src/clipbot/clip/prompts/judge_system.md`, min_score 7.
+
+| metric | value |
+|---|---|
+| judge calls | 219, 0 retries for invalid output, 0 refusals, 0 rate-limit events |
+| call duration | p50 7.0 s, p95 11.2 s, max 15.3 s |
+| cost | $0 (subscription); API-price equivalent $0.090/call, $2.48 per stream-hour |
+| clip-worker time | p50 9.5 s, p95 21.7 s (cut → ASR → frames → judge → render) |
+| accepted | 13 (1.64/h) |
+| accepted recall@10 point / bin | 0.033 / 0.167 |
+
+Score distribution: 1:7, 2:76, 3:58, 4:22, 5:24, 6:19 (9 clip_worthy), 7:13 (all clip_worthy).
+The judge is strict: GT-peak candidates got e.g. 6/10 for an actual Argentina goal, 6/10 for a
+long-range goal + celebration, 6/10 for a player knocked down. Under the spec accept rule
+(`clip_worthy && score >= min_score`), `clip_worthy` tracks "7+" in the prompt, so min_score below 6
+changes nothing:
+
+| rule | clips/h | accepted recall point | bin |
+|---|---|---|---|
+| spec rule, min_score 7 | 1.64 | 0.033 | 0.167 |
+| spec rule, min_score 6 | 2.78 | 0.133 | 0.300 |
+| score-only ≥ 6 | 4.0 | 0.200 | 0.400 |
+| score-only ≥ 5 | 7.1 | 0.300 | 0.533 |
+| all candidates | 27.6 | 0.533 | 0.733 |
+
+Gate: judge decisions + cost/call **done**; accepted recall@10 ≥ 50% **fail**. The heatmap also
+rewards moments that are not clips (e.g. GT#2 on 4FfnxFDr1rE: "nothing happens, Speed watches at 1-1"),
+so precision is judged by the user's review (A5), not by this metric.
+
+## 2026-12-05 · M4 render check
+
+Bug found and fixed: render used output-side `-ss`, so filters ran on the raw file's timeline — fades
+(and the whole audio) landed before the clip start and ASS captions never showed. Now input-side seek.
+All 13 accepted clips re-rendered in place with `clipbot render <sidecar>`:
+13/13 at 1080×1920 h264 yuv420p + AAC 48 kHz, 13.2–20.0 s, −14.2…−13.6 LUFS; frame strips at
+0/25/50/75 % in `eval/m4/*.jpg`, numbers in `eval/m4/checks.json`.
