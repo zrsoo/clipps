@@ -1,0 +1,68 @@
+﻿# eval set selected 2026-12-05 20:18Z by clipbot.eval.select
+# criteria: was_live, duration >= 90 min, chat replay available, heatmap present
+# most recent first; skipped entries listed with reasons
+# user decision 2026-12-05: no @adinross YouTube VOD qualifies (all lack chat replay), so the 2 Adin slots use
+# the next IShowSpeed VODs the user approved: 4FfnxFDr1rE + EmzR_UZI5tQ (Cb5Cde_D5SM, a 2nd 715-min Minecraft
+# stream, qualifies but was passed over for content variety).
+# --- @IShowSpeed
+# skip FWJVFJXMqPU: is_upcoming
+# skip nOi0TmZw6uM (20261202, HUGE ANNOUNCEMENT.): duration=27min<90; no heatmap
+# skip 91c96JtcIFg (20261124, 🔴FIRST TO MAKE $1 MILLION IN GTA 6 WINS! ft. Kai Cenat 💰): no chat replay
+# skip izXcd-bU72k (20261122, 🔴EXPLORING VICE CITY - GTA 6 STREAM (EASTER EGGS)): no chat replay
+# skip OIeLbmyraRQ (20261120, 🔴 BEATING GTA 6 RIGHT NOW 100% (FINAL MISSION)): no chat replay
+# skip hwSg39yIBGU (20261120, 🔴PLAYING GTA 6 RIGHT NOW GET IN HERE!): no chat replay
+# skip qSyo5d-dVzA (20261119, 🔴PLAYING GTA 6 EARLY ACCESS GAMEPLAY GET IN HERE!): no chat replay
+# skip o0UeucVxYCA (20261116, I JUST MET WITH PRESIDENT OBAMA): no chat replay
+# skip Kush1FqnhbU (20261114, REVEALING MY NEW FORTNITE ICON SKIN! 🕺🏴‍☠️): no chat replay
+# skip Kyv61l2vF6M (20261106, ONE PIECE IS IN FORTNITE! 🤯🏴‍☠️ + Speed Vs. Dele Alli ⚽🏴󠁧󠁢󠁥󠁮󠁧󠁿): no chat replay
+# skip 9aPR9UXI1kY (20261106, REACTING TO RONALDO RETIREMENT & PLAYING  ZELDA FOR THE FIRST TIME 🧝🗡️): no chat replay
+# skip IkhjzYsvCmw (20261031, HALLOWEEN SPIDER-MAN SPEED-VERSE IRL STREAM 🎃🕷): no chat replay
+# skip G36NRLWdjzE (20261028, FIND ME WIN MONEY $250,000 - Going To My Movie Premiere!): no chat replay
+# skip uQlACpbi4WM (20261027, SPENDING THE NIGHT IN THE WORLD'S SCARIEST HAUNTED HOUSE! 🏚️😱): no chat replay
+# skip KliV-V6SSF0 (20261023, BUYING THE NEW iPHONE DUO!): no chat replay
+# skip L6S9Vb3RLy4 (20261015, LET'S HAVE FUN 🤩 + Speed Vs. Cole Palmer ⚽️🏴󠁧󠁢󠁥󠁮󠁧󠁿🥶): no chat replay
+# skip l8MO4SLaLU8 (20261014, TIME TO LOCK IN 🔥 + Speed Vs. Eze ⚽️🏴󠁧󠁢󠁥󠁮󠁧󠁿): no chat replay
+# skip MBod0tK46Js (20261011, Sunday Stream ⭐️ + Speed Vs.  Kvaratskhelia ⚽️🇬🇪): no chat replay
+# skip RJzspH1rAbc (20261006, GOING BACK TO SCHOOL! 📚🏫): no chat replay
+# skip SOW3qCJJSlQ (20261003, RONALDO RETIRED??? + SPEED VS EKITIKE 🇫🇷⚽️): no chat replay
+# skip o1_FvfJD8fg (20260927, I GOT A JOB AT KFC!): no chat replay
+# skip GfCnZ8cAYvQ (20260921, JOIN THIS STREAM, WIN AN IPHONE 18!): no chat replay
+# skip drXRrB4wFRg (20260919, BUYING THE NEW iPHONE 18!): no chat replay
+# skip dV0OgeSbYPM (20260916, I GOT FC27 EARLY!): no chat replay
+WwZx1LvNwas  # @IShowSpeed | 20260912 | 112 min | 🔥LIT STREAM + IRL OHIO STATE VS TEXAS🔥
+# skip 5CPAtEmHAio (20260909, REVEALING THE NEW iPHONE!): no chat replay
+# skip 4zVFht1KbnY (20260904, WORLD TALENT SHOW): no chat replay
+# skip glOhY5hiOwI (20260903, JOIN THIS STREM MESSI RETIRED): no chat replay
+# skip gYzuuGvuvyE (20260829, Minecraft, But Chat Controls My Game..): duration=72min<90; no chat replay
+# skip miGclAow9KI: error BotCheckError: ERROR: [youtube] miGclAow9KI: Sign in to confirm your age. This video may be inappropriate for some users. Use --cookies
+# skip 2mNCKDXA1O4 (20260825, WHO IS THE BEST GAMER? ft. JYNXZI): no chat replay
+# skip uYdHaoJulcc (20260824, PICK UP THE BLOCK WIN 10,000 $$$): no chat replay
+# skip aA4pyww2cyc (20260821, NOT ENDING UNTIL WE BEAT EVERY GAME ft. Kai Cenat): no chat replay
+# skip kLcyJ9zCinw (20260818, I LAUGH THIS STREAM ENDS): no chat replay
+# skip vAArDM97NyM (20260817, CLICK THIS STREAM IF YOUR BORED): no chat replay
+# skip 32XQ0sA8x_k (20260812, FIGHTING THE ENDER DRAGON (FINAL) - MINECRAFT HARDCORE ALL BOSSES DAY ): no chat replay
+RpYRP1PloN0  # @IShowSpeed | 20260812 | 715 min | MINECRAFT HARDCORE ALL BOSSES DAY 6🍄🔨🧟‍♂️ft. KaiCenat
+# skip -F-XHYgxy9A (20260812, MINECRAFT HARDCORE ALL BOSSES DAY 5🍄🔨🧟‍♂️ft. KaiCenat (Part 2)): no chat replay
+# skip BQoC-tPop2w (20260811, MINECRAFT HARDCORE ALL BOSSES DAY 5🍄🔨🧟‍♂️ft. KaiCenat): no chat replay
+# skip ygpknnjCTzA (20260811, MINECRAFT HARDCORE ALL BOSSES DAY 4 🍄🔨🧟‍♂️ft. KaiCenat (Part 2)): no chat replay
+# skip mPDoyFpVJao (20260810, MINECRAFT HARDCORE ALL BOSSES DAY 4 🍄🔨🧟‍♂️ft. KaiCenat): no chat replay
+# skip DlEUFw6am1k (20260810, MINECRAFT HARDCORE ALL BOSSES DAY 3 🍄🔨🧟‍♂️ft. KaiCenat (Part 2)): no chat replay
+# skip iGUwXMkca4U (20260809, MINECRAFT HARDCORE ALL BOSSES DAY 3 🍄🔨🧟‍♂️ft. KaiCenat): no chat replay
+# skip MLmJY7SeISw (20260809, MINECRAFT HARDCORE ALL BOSSES DAY 2 🍄🔨🧟‍♂️ft. KaiCenat (Part 2)): no chat replay
+# skip-by-choice Cb5Cde_D5SM  # @IShowSpeed | 20260808 | 715 min | MINECRAFT HARDCORE ALL BOSSES DAY 2 🍄🔨🧟‍♂️ft. KaiCenat
+# skip Sm9Af2DPsqs (20260808, MINECRAFT HARDCORE ALL BOSSES DAY 1 🍄🔨🧟‍♂️ft. KaiCenat): no chat replay
+# skip qCPMuBhsCs0 (20260803, i love mondays): no chat replay
+# skip hOoL8p8vFgs (20260803, NOT ENDING UNTIL I BEAT THE HARDEST GAME ON ROBLOX): no chat replay
+# skip VvOQJTRVedA (20260801, HAPPY SATURDAY + RETURN STREAM!): no chat replay
+# skip 20P6kQk6zII (20260731, HITTING 60 MILLION SUBS RIGHT NOWWW🎈!): duration=60min<90; no chat replay
+# skip 4GcCFZs9ZrA (20260720, irl stream Argentina 🇦🇷 Vs Spain 🇪🇸! World Cup Final⚽️ Performing My S): no chat replay
+# skip FcbbYyYvneg (20260715, irl stream Argentina 🇦🇷 Vs England 🏴󠁧󠁢󠁥󠁮󠁧󠁿! Semi World Cup Final⚽️🌍): no chat replay
+# skip pvpR2LBevPk (20260714, irl stream France 🇫🇷 Vs Spain 🇪🇸! Semifinals Full World Cup Match ⚽️🌍): no chat replay
+EmzR_UZI5tQ  # @IShowSpeed | 20260712 | 180 min | The YouTube FIFA Creator Cup | Watch LIVE July 12 at 5 PM ET
+4FfnxFDr1rE  # @IShowSpeed | 20260712 | 183 min | irl stream Argentina 🇦🇷 Vs Switzerland 🇨🇭! World Cup Full Match⚽️🌍
+# --- @adinross
+# skip CWyKWikDj6c (20261017, Brand Risk #16): no chat replay
+# skip ZrzeKytWw1c (20261016, FACE OFF: YERA vs EVELYN ORTIZ): duration=50min<90; no chat replay
+# skip rROqcsh8dmo (20261015, Brand Risk #16: PRESS CONFERENCE): duration=86min<90; no chat replay
+# skip nYGCUpsgoBM (20260124, BRANDRISK PROMOTIONS #12): no chat replay
+# WARNING: 0/2 qualifying VODs on @adinross (only 4 stream VODs on the channel)

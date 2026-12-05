@@ -37,6 +37,11 @@ def ydl_opts(cookies_file: Path | None = None, proxy: str | None = None, **extra
         o["cookiefile"] = str(cookies_file)  # contents are never logged
     if proxy:
         o["proxy"] = proxy
+    from .media import find_tool
+
+    ff = find_tool("ffmpeg")
+    if ff:  # don't depend on PATH (winget installs only reach PATH in new shells)
+        o["ffmpeg_location"] = str(ff.parent)
     js = js_runtimes()
     if js:
         o["js_runtimes"] = {name: {} for name in js}
