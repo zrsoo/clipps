@@ -19,6 +19,12 @@ from .judge import (BudgetGuard, JudgeError, JudgeInput, RateLimited, Refused, m
 log = logging.getLogger(__name__)
 
 
+def overlapping(spans: list[tuple[float, float, str]], f0: float, f1: float, min_overlap: float) -> str | None:
+    """id of an accepted span sharing >= min_overlap seconds with [f0, f1], else None. Back-to-back clips
+    (continuations) and short overlaps are kept."""
+    return next((cid for a, b, cid in spans if min(b, f1) - max(a, f0) >= min_overlap), None)
+
+
 class ClipWorker:
     def __init__(self, sess):
         self.sess = sess
@@ -28,6 +34,7 @@ class ClipWorker:
         clk = getattr(sess, "clock", None)  # replay: content clock; live: wall clock
         self.budget = BudgetGuard(self.s.judge, clock=clk.now if clk else time.time)
         self.recent_titles: list[str] = []
+        self.accepted_spans: list[tuple[float, float, str]] = []  # (start_utc, end_utc, candidate_id)
         self.render_enabled = sess.render_enabled
 
     async def start(self) -> None:
@@ -119,6 +126,21 @@ class ClipWorker:
             event(log, f"[{sess.channel.lstrip('@')} {ts}] {c.id} S={c.score_max:.1f} → REJECT {dec.score}/10 "
                        f"({fin.reason}) \"{dec.title}\" judge {res.duration_s:.0f}s", console=True)
             return {**rec, "status": "rejected:judge", "note": fin.reason, "console_logged": True}
+        # parallel workers can't see each other's titles in `recent_titles`: catch the same moment by time.
+        # Check + register happen with no await in between, so concurrent accepts can't both pass.
+        f0, f1 = rec["final_start_utc"], rec["final_end_utc"]
+        dup = overlapping(self.accepted_spans, f0, f1, s.judge.dedupe_min_overlap_s)
+        if dup:
+            tm["worker_s"] = round(time.time() - t_start, 2)
+            event(log, f"[{sess.channel.lstrip('@')} {ts}] {c.id} S={c.score_max:.1f} → DUPLICATE of {dup} "
+                       f"{dec.score}/10 \"{dec.title}\"", console=True)
+            return {**rec, "status": "rejected:duplicate", "note": f"overlaps accepted {dup}", "console_logged": True}
+        self.accepted_spans.append((f0, f1, c.id))
+        layout = s.render.layout
+        if layout != "auto" and dec.layout != layout:
+            dec = dec.model_copy(update={"layout": layout})
+            judge_rec["layout_suggested"] = judge_rec["layout"]
+            judge_rec["layout"] = layout
         self.recent_titles.append(dec.title)
         self._save_pending(job, inp, asr, "accepted", suffix="job", judge=judge_rec)
         if self.render_enabled:

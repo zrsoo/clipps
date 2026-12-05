@@ -90,6 +90,7 @@ class JudgeCfg(BaseModel):
     sdk_model: str = "opus"  # claude_code backend
     effort: Literal["low", "medium", "high", "max"] = "medium"
     min_score: int = 7
+    dedupe_min_overlap_s: float = 10.0  # accepted clip sharing >= this many seconds with an earlier one → duplicate
     min_len_s: float = 10.0
     max_len_s: float = 20.0
     max_calls_per_hour: int = 40
@@ -120,6 +121,9 @@ class AsrCfg(BaseModel):
 
 class RenderCfg(BaseModel):
     encoder: str = "auto"
+    # auto: the judge picks per clip (center_crop when the subject fits a 9:16 middle crop, else fill_blur,
+    # which keeps the whole 16:9 frame); or force one layout for every clip
+    layout: Literal["auto", "center_crop", "fill_blur"] = "auto"
     fps_max: int = 60
     fg_zoom: float = 1.15
     fg_center_y: int = 860

@@ -149,3 +149,40 @@ Gate: accepted recall@10 ≥ 50% **not met**. Reaching 0.5 under the point rule 
 above A5's 3–10/h volume band; at the band's top (min 5, 9.3/h) the bin rule gives 0.567. The
 default stays at 7 (3.8/h) pending the user's 👍/👎 precision review (A5).
 M4 checks on all 30 clips: 30/30 at 1080×1920, 15.2–20.0 s, −14.2…−13.5 LUFS.
+
+## 2026-12-06 · A5 user review of the M3b clips
+
+`clipbot review --dir eval/runs/m3b`: 30/30 rated, **27 👍 / 3 👎 → precision 0.90** (A5 needs ≥ 0.70)
+at 3.8 accepted clips/h (A5 volume band 3–10/h). 👎: #1 Argentina early goal, #19 Collina full-time
+whistle, #28 boxing machine ("good moment but clip is too short").
+Feedback: #4/#5 were the same moment (Argentina 2-1) rendered twice: four workers judge in parallel,
+so `recent_titles` can't catch it. Fix: time-based dedupe (`judge.dedupe_min_overlap_s` = 10: an
+accepted clip sharing >= 10 s with an earlier accepted clip is `rejected:duplicate`). On this set it
+flags only #4/#5 (19.5 s shared); back-to-back continuations (#24/#25, user: "fine") and #16/#17 (two
+goals 20 s apart) are kept. #4 was moved to `eval/runs/m3b_duplicates/`.
+Layout: all-portrait was tried and dropped — center_crop loses the frame on wide shots; the judge's
+per-clip choice stays (`render.layout: auto`).
+
+## 2026-12-06 · Decision: heatmap recall dropped as a quality gate
+
+User decision after the A5 review (27/30 👍): the extraction is good, and heatmap-based recall@10
+(point and bin rules, A4, M2/M3 recall gates) does not give a fair grade: the point rule rewards
+hitting a 67–110 s bin's center rather than the moment, and the bin rule is lenient at chance level.
+Grading is by the user's 👍/👎 review (precision + volume, A5) for now. No config change: judge
+min_score 7, recalibrated prompt, 3.8 clips/h. The recall code and numbers above stay for reference.
+
+## 2026-12-06 · M5 live session: Ludwig QrXx6itH_ak (65 min, judge on)
+
+`clipbot watch --video QrXx6itH_ak --minutes 65` on a live speedrun-marathon stream, native ingest.
+- Ingest: 312 1080p60 + audio 234 (split HLS, per-segment mux), 3917 segments / 2.32 GB, ingest
+  latency P50 3.77 s / P95 4.63 s, **0 gaps**, chat via innertube (938 msgs, 0 reconnects).
+- Faults: FAULT_DROP 60 s → backoff 2/4/8/16/32 s, reconnected, missed segments backfilled from the
+  DVR playlist (gaps 0). FAULT_EXPIRE (simulated 403) → re-resolve #2 in ~4 s.
+- RSS 122.6 MB at start, then flat at 173–238 MB (median 211.7, max 234.9) over 65 samples; ring
+  buffer 317–388 MB (1080p60).
+- Detection: 11 candidates (10.1/h; low-chat stream, ~14 msgs/min). Judge: 10 rejected (3–6/10,
+  mostly "runner cruises through a level"), **1 accepted** 7/10 ("70th star"), fill_blur, 17.5 s,
+  1080×1920, −13.9 LUFS. Latency from peak 46.8 s (trigger 27 s, ready 1 s, judge 9 s, render 5 s).
+- Not covered: latency P50/P95 over many clips, go-live detection and ≥ 4 h stability (A2/A3) need a
+  busy stream via `clipbot watch`.
+- Clip: `clips/2026-12-06/ludwig/QrXx6itH_ak/013422_blindfolded-mario-64-runner-grabs-the-70th-star.mp4`

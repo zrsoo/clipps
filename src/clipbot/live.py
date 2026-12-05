@@ -1,0 +1,301 @@
+"""Live mode (SPEC §4.1–4.4): `clipbot watch`.
+
+Watcher polls each channel's /live every watch.poll_s (yt-dlp, no Data API quota). A live video_id gets
+one LiveSession: LiveHlsSource → RingBuffer + audio RMS, LiveChatSource → chat features, content-time
+ticker → Detector → ClipRunner (worker pool). A session ends on EXT-X-ENDLIST / not-live, or after
+watch.session_end_grace_s of failed reconnects; the watcher then resumes polling.
+
+Clock: content time = the newest buffered segment's PDT + duration. Detection ticks once per content
+second up to that head; chat (server-receive UTC) is shifted onto content time by the lag calibrator.
+
+Fault injection for the A2 tests: create `<buffer>/<video_id>/FAULT_DROP` containing a number of seconds;
+ingest then behaves as if the network were down for that long (requests fail), then recovers.
+`<buffer>/<video_id>/FAULT_EXPIRE` (empty) makes the next playlist fetch fail like an expired manifest
+(HTTP 403), forcing a yt-dlp re-resolve.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+import os
+import shutil
+import statistics
+import time
+from pathlib import Path
+
+from .config import Settings
+from .ingest.chat import LiveChatSource
+from .ingest.hls import LiveHlsSource
+from .ingest.ringbuffer import Segment
+from .logs import event
+from .pipeline import StreamSession
+from .youtube import BotCheckError, channel_live_video, ydl_opts
+
+log = logging.getLogger(__name__)
+STATUS_EVERY_S = 300.0
+RSS_EVERY_S = 60.0
+
+
+def _rss_mb() -> float:
+    import psutil
+
+    return round(psutil.Process(os.getpid()).memory_info().rss / 2**20, 1)
+
+
+def _dir_mb(p: Path) -> float:
+    try:
+        return round(sum(f.stat().st_size for f in p.iterdir() if f.is_file()) / 2**20, 1)
+    except OSError:
+        return 0.0
+
+
+def _pct(xs: list[float], q: float) -> float | None:
+    if not xs:
+        return None
+    xs = sorted(xs)
+    return round(xs[min(len(xs) - 1, int(round(q * (len(xs) - 1))))], 1)
+
+
+class _FaultyHls(LiveHlsSource):
+    """LiveHlsSource with a file-triggered simulated network drop (A2 test)."""
+
+    fault_until: float = 0.0
+
+    def _check_fault(self) -> None:
+        fe = self.dir / "FAULT_EXPIRE"
+        if fe.exists():
+            fe.unlink(missing_ok=True)
+            event(log, "FAULT: simulating playlist expiry (HTTP 403)", console=True, level=logging.WARNING)
+            from .ingest.hls import _Expired
+
+            raise _Expired("HTTP 403 (simulated FAULT_EXPIRE)")
+        f = self.dir / "FAULT_DROP"
+        if f.exists():
+            try:
+                secs = float(f.read_text().strip() or "60")
+            except ValueError:
+                secs = 60.0
+            f.unlink(missing_ok=True)
+            self.fault_until = time.time() + secs
+            event(log, f"FAULT: simulating a {secs:.0f}s network drop", console=True, level=logging.WARNING)
+        if time.time() < self.fault_until:
+            import httpx
+
+            raise httpx.ConnectError("simulated network drop (FAULT_DROP)")
+
+    async def _fetch_playlist(self, client, audio: bool = False):
+        self._check_fault()
+        return await super()._fetch_playlist(client, audio)
+
+
+class LiveSession:
+    def __init__(self, s: Settings, video_id: str, channel: str, title: str, judge: bool = True,
+                 max_s: float | None = None):
+        self.s = s
+        self.judge = judge
+        self.max_s = max_s
+        self.video_id = video_id
+        self.channel = channel
+        self.title = title
+        self.buffer_dir = s.resolve(s.buffer.dir) / video_id
+        self.stop = asyncio.Event()
+        self.rss_history: list[tuple[float, float]] = []
+
+    async def run(self) -> dict:
+        s = self.s
+        ck = s.ingest.cookies_file
+        ck = s.resolve(ck) if ck else None
+        if self.buffer_dir.exists():
+            shutil.rmtree(self.buffer_dir, ignore_errors=True)  # stale segments from a crashed session
+        hls = _FaultyHls(self.video_id, self.buffer_dir, cookies=ck, proxy=s.ingest.proxy,
+                         max_height=s.ingest.max_height, give_up_s=s.watch.session_end_grace_s,
+                         backoff=(s.ingest.backoff_min_s, s.ingest.backoff_max_s))
+        # content time trails wall time by the ingest latency (~5–20s); start the warmup clock there
+        sess = StreamSession(s, video_id=self.video_id, channel=self.channel, title=self.title, mode="live",
+                             buffer_dir=self.buffer_dir, out_root=s.resolve(s.output_dir),
+                             session_start_utc=time.time() - 10, judge=self.judge, render=self.judge)
+        sess.rss_history = self.rss_history  # type: ignore[attr-defined]
+        from .detect.session import attach_detection
+
+        det = attach_detection(sess, replay=False, ingest_latency_s=5.0)
+        runner = sess.runner  # type: ignore[attr-defined]
+        chat = LiveChatSource(self.video_id, ck, s.ingest.proxy, s.ingest.backoff_min_s, s.ingest.backoff_max_s)
+        stats: dict = {"started_wall": time.time()}
+        hls_stop_reason: list[str | None] = [None]
+        event(log, f"session start {self.channel} {self.video_id} \"{self.title}\"", console=True)
+
+        async def on_segment(seg: Segment, pcm) -> None:
+            sess.on_segment(seg)
+            if pcm is not None and len(pcm):
+                sess.audio.add_pcm(seg.pdt_utc, pcm)
+
+        async def chat_pump() -> None:
+            async for ev in chat.events():
+                sess.on_chat(ev)
+
+        async def ticker() -> None:
+            last_t: int | None = None
+            next_status = time.time() + 60
+            next_rss = time.time()
+            while not self.stop.is_set():
+                head = hls.head_utc
+                if head is not None:
+                    if last_t is None:
+                        last_t = math.floor(head) - 1
+                    p50 = hls.stats.latency_p50()
+                    if p50 is not None:
+                        det.ingest_latency_s = p50
+                    sess.chat_available = chat.connected or (time.time() - chat.last_ok) < s.ingest.chat_unavailable_after_s
+                    while last_t < math.floor(head):
+                        last_t += 1
+                        cands = sess.tick(float(last_t))
+                        await runner.on_tick(float(last_t), cands)
+                now = time.time()
+                if self.max_s and now - stats["started_wall"] >= self.max_s:
+                    event(log, f"--minutes limit reached ({self.max_s / 60:.0f} min): stopping", console=True)
+                    hls_stop_reason[0] = "time limit"
+                    self.stop.set()
+                if now >= next_rss:
+                    self.rss_history.append((round(now), _rss_mb()))
+                    next_rss = now + RSS_EVERY_S
+                if now >= next_status:
+                    self._status(sess, hls, chat, det, runner)
+                    next_status = now + STATUS_EVERY_S
+                await asyncio.sleep(0.5)
+
+        await runner.start()
+        tasks = [asyncio.create_task(chat_pump(), name="chat"), asyncio.create_task(ticker(), name="ticker")]
+        reason = "cancelled"
+        try:
+            reason = await hls.run(on_segment, self.stop)
+            if hls_stop_reason[0]:
+                reason = hls_stop_reason[0]
+        finally:
+            self.stop.set()
+            chat.stop()
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            if reason == "cancelled":  # Ctrl+C / shutdown: don't wait for in-flight clips
+                await runner.cancel()
+            else:  # stream ended: let queued clips finish (buffer is still on disk)
+                try:
+                    await asyncio.wait_for(runner.drain(), timeout=600)
+                except (asyncio.TimeoutError, asyncio.CancelledError):
+                    await runner.cancel()
+            stats.update(self._final_stats(sess, hls, chat, det, runner, reason))
+            sess.finalize(stats)  # type: ignore[attr-defined]
+            shutil.rmtree(self.buffer_dir, ignore_errors=True)
+            event(log, f"session end {self.channel} {self.video_id}: {reason} " + json.dumps(
+                {k: stats[k] for k in ("hours", "candidates", "accepted", "latency_p50_s", "latency_p95_s",
+                                       "rss_max_mb") if k in stats}), console=True)
+        return stats
+
+    def _status(self, sess, hls, chat, det, runner) -> None:
+        t = runner.totals
+        event(log, f"[{self.channel.lstrip('@')}] status: ingest lat {hls.stats.latency_p50()}s, lag {det.lag.lag_s:.1f}s, "
+                   f"chat {'on' if sess.chat_available else 'OFF'} ({chat.n_events} msgs), cands {len(det.candidates)}, "
+                   f"accepted {t['accepted']}, rejected {t['rejected']}, deferred {t['deferred']}, "
+                   f"gaps {len(hls.stats.gaps)}, buffer {_dir_mb(self.buffer_dir)} MB, RSS {_rss_mb()} MB",
+              console=True)
+
+    def _final_stats(self, sess, hls, chat, det, runner, reason: str) -> dict:
+        lat = [r["latency"]["total_from_peak_s"] for r in runner.records
+               if r.get("status") == "accepted" and (r.get("latency") or {}).get("total_from_peak_s") is not None]
+        rss = [m for _, m in self.rss_history]
+        hours = (time.time() - sess.session_start_utc) / 3600
+        return {"end_reason": reason, "hours": round(hours, 3), "hls": hls.stats.to_dict(), "hls_format": hls.format_desc,
+                "chat": {"backend": chat.backend, "events": chat.n_events, "reconnects": chat.reconnects},
+                **det.summary(), "accepted": runner.totals["accepted"],
+                "latency_from_peak_s": lat, "latency_p50_s": _pct(lat, 0.5), "latency_p95_s": _pct(lat, 0.95),
+                "rss_max_mb": max(rss) if rss else None,
+                "rss_median_mb": round(statistics.median(rss), 1) if rss else None}
+
+
+class Watcher:
+    def __init__(self, s: Settings):
+        self.s = s
+        self.sessions: dict[str, asyncio.Task] = {}
+        self.stop = asyncio.Event()
+
+    async def poll_channel(self, handle: str) -> None:
+        s = self.s
+        ck = s.resolve(s.ingest.cookies_file) if s.ingest.cookies_file else None
+        opts = ydl_opts(ck, s.ingest.proxy)
+        loop = asyncio.get_running_loop()
+        while not self.stop.is_set():
+            try:
+                r = await loop.run_in_executor(None, channel_live_video, handle, opts)
+            except BotCheckError:
+                event(log, f"{handle}: YouTube bot-check. Export cookies to {s.ingest.cookies_file} "
+                           "(see README) — retrying in 5 min", console=True, level=logging.ERROR)
+                await _wait(self.stop, 300)
+                continue
+            except Exception as e:  # noqa: BLE001
+                event(log, f"{handle}: live check failed: {type(e).__name__}: {str(e)[:200]}", level=logging.WARNING)
+                r = None
+            if r:
+                vid, info = r
+                t = self.sessions.get(vid)
+                if t is None or t.done():
+                    title = info.get("title") or info.get("fulltitle") or ""
+                    event(log, f"{handle} is LIVE: {vid} \"{title}\"", console=True)
+                    sess = LiveSession(s, vid, handle, title)
+                    self.sessions[vid] = asyncio.create_task(self._run_session(sess), name=f"session-{vid}")
+            await _wait(self.stop, s.watch.poll_s)
+
+    async def _run_session(self, sess: LiveSession) -> None:
+        try:
+            await sess.run()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            log.exception("session %s crashed", sess.video_id)
+            event(log, f"session {sess.video_id} crashed: {type(e).__name__}: {e}", console=True, level=logging.ERROR)
+
+    async def run(self) -> None:
+        chans = self.s.channels
+        if not chans:
+            raise SystemExit("no channels configured (clipbot.yaml: channels: [...])")
+        event(log, f"watching {', '.join(chans)} every {self.s.watch.poll_s:.0f}s (Ctrl+C to stop)", console=True)
+        pollers = [asyncio.create_task(self.poll_channel(h), name=f"poll-{h}") for h in chans]
+        try:
+            await asyncio.gather(*pollers)
+        finally:
+            self.stop.set()
+            for p in pollers:
+                p.cancel()
+            live = [t for t in self.sessions.values() if not t.done()]
+            for t in live:
+                t.cancel()
+            await asyncio.gather(*pollers, *live, return_exceptions=True)
+
+
+async def _wait(stop: asyncio.Event, s: float) -> None:
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=s)
+    except asyncio.TimeoutError:
+        pass
+
+
+def run_watch(s: Settings, video: str | None = None, judge: bool = True, minutes: float | None = None) -> int:
+    """Watch the configured channels; with `video`, run a single session on that live video id/URL."""
+    try:
+        if video:
+            from .ingest.vod import parse_video_id
+            from .youtube import extract
+
+            vid = parse_video_id(video) or video
+            ck = s.resolve(s.ingest.cookies_file) if s.ingest.cookies_file else None
+            info = extract(f"https://www.youtube.com/watch?v={vid}", ydl_opts(ck, s.ingest.proxy), process=False)
+            handle = info.get("uploader_id") or info.get("channel") or "@unknown"
+            asyncio.run(LiveSession(s, vid, handle if handle.startswith("@") else "@" + handle,
+                                    info.get("title") or "", judge=judge,
+                                    max_s=minutes * 60 if minutes else None).run())
+        else:
+            asyncio.run(Watcher(s).run())
+    except KeyboardInterrupt:
+        event(log, "stopped (Ctrl+C); in-flight clips cancelled, run.json written", console=True)
+    return 0

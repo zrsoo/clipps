@@ -195,6 +195,8 @@ def _write_sidecar(sess, rec, job, dec, fin) -> None:
 
 def rerender(s: Settings, path: Path, judge: bool = False, layout: str | None = None) -> int:
     d, base = _resolve(path)
+    if layout is None and s.render.layout != "auto":
+        layout = s.render.layout
     rec = asyncio.run(_run(s, d, base, judge, layout))
     st = rec["status"]
     if st == "accepted":

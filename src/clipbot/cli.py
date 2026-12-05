@@ -30,7 +30,10 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--quick", action="store_true", help="skip network, model load and judge ping")
     d.add_argument("--json", type=Path, default=None, help="also write results as JSON")
 
-    sub.add_parser("watch", help="long-running live mode (all configured channels)")
+    w = sub.add_parser("watch", help="long-running live mode (all configured channels)")
+    w.add_argument("--video", default=None, help="run one live session on this live video id/URL instead")
+    w.add_argument("--no-judge", action="store_true", help="--video only: detect candidates, no judge/render")
+    w.add_argument("--minutes", type=float, default=None, help="--video only: stop the session after N minutes")
 
     r = sub.add_parser("replay", help="run the pipeline on a past stream VOD + chat replay")
     r.add_argument("source", help="VOD URL, video id, or local file")
@@ -92,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "watch":
         from .live import run_watch
 
-        return run_watch(s)
+        return run_watch(s, video=args.video, judge=not args.no_judge, minutes=args.minutes)
 
     if args.cmd == "replay":
         from .pipeline import run_replay

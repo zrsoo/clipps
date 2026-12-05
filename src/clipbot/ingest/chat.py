@@ -165,27 +165,54 @@ class ReplayChatSource:
 
 
 class LiveChatSource:
-    """chat-downloader live iterator run in a thread, bridged into asyncio; reconnects with backoff."""
+    """Live chat bridged from a thread into asyncio. Primary: innertube `get_live_chat` polling (all
+    messages, honoring timeoutMs); fallback: chat-downloader. Reconnects with exponential backoff.
+    `last_ok` (wall) lets the session switch the scorer to audio-only after 60s without chat."""
 
-    def __init__(self, video_id: str, cookies: Path | None = None, backoff_min: float = 2, backoff_max: float = 60):
+    def __init__(self, video_id: str, cookies: Path | None = None, proxy: str | None = None,
+                 backoff_min: float = 2, backoff_max: float = 60):
         self.video_id = video_id
         self.cookies = cookies
+        self.proxy = proxy
         self.backoff = (backoff_min, backoff_max)
         self.last_ok = time.time()
         self.connected = False
+        self.backend = "innertube"
+        self.n_events = 0
+        self.reconnects = 0
         self._stop = threading.Event()
 
     def stop(self) -> None:
         self._stop.set()
 
-    def _iter_once(self) -> Iterator[dict]:
+    def _iter_once(self) -> Iterator[ChatEvent]:
+        if self.backend == "innertube":
+            from .chat_innertube import InnertubeChat, to_event
+
+            try:
+                it = InnertubeChat(self.video_id, self.cookies, self.proxy).init()
+            except Exception as e:  # noqa: BLE001
+                log.warning("live chat %s: innertube init failed (%s); falling back to chat-downloader",
+                            self.video_id, e)
+                self.backend = "chat-downloader"
+            else:
+                self.connected = True
+                self.last_ok = time.time()  # connected; an idle chat is not an outage
+                for _, name, r in it.live_items(self._stop):
+                    ev = to_event(None, name, r, None)
+                    if ev is not None:
+                        yield ev
+                return
         from chat_downloader import ChatDownloader
 
         kw = {"cookies": str(self.cookies)} if self.cookies and self.cookies.is_file() else {}
         chat = ChatDownloader(**kw).get_chat(f"https://www.youtube.com/watch?v={self.video_id}",
                                              message_groups=["messages", "superchat"], timeout=None,
                                              inactivity_timeout=None)
-        yield from chat
+        for m in chat:
+            ev = from_chat_downloader(m, None)
+            if ev is not None:
+                yield ev
 
     async def events(self) -> AsyncIterator[ChatEvent]:
         loop = asyncio.get_running_loop()
@@ -195,20 +222,20 @@ class LiveChatSource:
             delay = self.backoff[0]
             while not self._stop.is_set():
                 try:
-                    for m in self._iter_once():
+                    for ev in self._iter_once():
                         if self._stop.is_set():
                             return
                         self.connected = True
                         self.last_ok = time.time()
+                        self.n_events += 1
                         delay = self.backoff[0]
-                        ev = from_chat_downloader(m, None)
-                        if ev is not None:
-                            loop.call_soon_threadsafe(_put_nowait, q, ev)
+                        loop.call_soon_threadsafe(_put_nowait, q, ev)
                     log.info("live chat %s: iterator ended", self.video_id)
                 except Exception as e:  # noqa: BLE001
                     log.warning("live chat %s error: %s: %s (retry in %.0fs)", self.video_id, type(e).__name__,
                                 str(e)[:200], delay)
                 self.connected = False
+                self.reconnects += 1
                 if self._stop.wait(delay):
                     return
                 delay = min(delay * 2, self.backoff[1])

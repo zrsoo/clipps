@@ -186,3 +186,14 @@ def test_api_backend_refusal():
     j = _api_judge(SimpleNamespace(stop_reason="refusal", parsed_output=None, usage=None, model="m"))
     with pytest.raises(Refused):
         asyncio.run(j.decide(_inp()))
+
+
+def test_dedupe_overlapping_spans():
+    from clipbot.clip.worker import overlapping
+
+    spans = [(100.0, 120.0, "a"), (200.0, 215.0, "b")]
+    assert overlapping(spans, 100.5, 120.0, 10.0) == "a"  # 19.5 s shared: same moment (eval clips #4/#5)
+    assert overlapping(spans, 110.0, 128.0, 10.0) == "a"  # exactly 10 s shared
+    assert overlapping(spans, 111.0, 128.0, 10.0) is None  # 9 s shared: kept
+    assert overlapping(spans, 119.4, 137.0, 10.0) is None  # back-to-back continuation (#24/#25): kept
+    assert overlapping(spans, 140.6, 156.0, 10.0) is None  # distinct moment 20 s later (#16/#17)
