@@ -33,6 +33,21 @@ def test_audio_chunking_invariant():
     assert a.loud.get_bin(501) == pytest.approx(b.loud.get_bin(501))
 
 
+def test_series_growth_and_prepend():
+    from clipbot.features.series import Series
+
+    s = Series(0.5, cap=16)
+    b = 3_578_482_924
+    for k in range(5000):
+        s.set_bin(b + k, float(k))
+    s.add_bin(b + 5000, 1.0)
+    s.max_bin(b + 5001, 2.0)
+    s.set_bin(b - 3, -1.0)  # prepend
+    assert s.get_bin(b + 4999) == 4999 and s.get_bin(b - 3) == -1.0 and s.get_bin(b + 5001) == 2.0
+    assert np.isnan(s.get_bin(b - 2))
+    np.testing.assert_array_equal(s.range(b + 10, b + 13), [10.0, 11.0, 12.0])
+
+
 def test_lexicon_default_file():
     lex = Lexicon.load()
     assert lex.score("CLIP IT 💀💀") >= 3 + 4 + 2

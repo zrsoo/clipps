@@ -1,4 +1,7 @@
-"""Scorer (SPEC §5.4): robust z-scores → composite S → trigger FSM → Candidate."""
+"""Scorer (SPEC §5.4): robust z-scores → composite S → TriggerFSM → Candidate.
+
+TriggerFSM is a pure function of the S series so the eval tuner replays exactly the same
+trigger logic offline over saved z-series."""
 from __future__ import annotations
 
 import logging
@@ -44,6 +47,81 @@ def robust_z(x: float, base: np.ndarray, eps: float) -> float:
     return (x - med) / (1.4826 * mad + eps)
 
 
+@dataclass
+class Trigger:
+    onset: int
+    peak: int
+    peak_S: float
+    threshold: float
+
+
+class TriggerFSM:
+    """Arm at S >= hi (+audio-only bump, +over-cap bump); peak = argmax S until S < lo or peak_max_s
+    after arming; onset = last t before peak with S < onset_level; cooldown after peak; warmup."""
+
+    def __init__(self, cfg: DetectCfg, session_start: float):
+        self.cfg = cfg
+        self.session_start = session_start
+        self.armed_at: int | None = None
+        self.peak_t = 0
+        self.peak_S = -math.inf
+        self.cooldown_until = -math.inf
+        self.emitted: list[int] = []
+        self.bump = 0.0
+        self.bump_rate = 0.0
+        self.hist: dict[int, float] = {}  # recent S for onset search
+
+    def threshold(self, audio_only: bool) -> float:
+        return self.cfg.trigger_hi + (self.cfg.audio_only_threshold_bump if audio_only else 0.0) + self.bump
+
+    def step(self, tau: int, S: float, audio_only: bool = False) -> Trigger | None:
+        cfg = self.cfg
+        if self.bump > 0:
+            self.bump = max(0.0, self.bump - self.bump_rate)
+        if math.isnan(S):
+            return None
+        self.hist[tau] = S
+        if len(self.hist) > 400:
+            for k in [k for k in self.hist if k < tau - 300]:
+                del self.hist[k]
+        if self.armed_at is None:
+            if tau - self.session_start >= cfg.warmup_s and tau >= self.cooldown_until \
+                    and S >= self.threshold(audio_only):
+                self.armed_at, self.peak_t, self.peak_S = tau, tau, S
+            return None
+        if S > self.peak_S:
+            self.peak_t, self.peak_S = tau, S
+        if S < cfg.trigger_lo or tau - self.armed_at >= cfg.peak_max_s:
+            self.armed_at = None
+            return self._emit(audio_only)
+        return None
+
+    def _emit(self, audio_only: bool) -> Trigger:
+        cfg = self.cfg
+        peak = self.peak_t
+        onset = peak
+        for t in range(peak - 1, peak - 120, -1):
+            v = self.hist.get(t)
+            if v is not None and v < cfg.onset_level:
+                onset = t
+                break
+        thr = self.threshold(audio_only)
+        self.cooldown_until = peak + cfg.cooldown_s
+        self.emitted.append(peak)
+        recent = [p for p in self.emitted if p > peak - 3600]
+        if len(recent) > cfg.max_candidates_per_hour:
+            self.bump = cfg.over_cap_step * (len(recent) - cfg.max_candidates_per_hour)
+            self.bump_rate = self.bump / cfg.over_cap_decay_s
+        return Trigger(onset, peak, self.peak_S, thr)
+
+
+def window_for(cfg: DetectCfg, onset: float, peak: float) -> tuple[float, float]:
+    w0, w1 = onset - cfg.pre_s, peak + cfg.post_s
+    if w1 - w0 > cfg.max_window_s:
+        w0 = w1 - cfg.max_window_s
+    return w0, w1
+
+
 class Scorer:
     def __init__(self, cfg: DetectCfg, video_id: str, session_start_utc: float):
         self.cfg = cfg
@@ -53,18 +131,9 @@ class Scorer:
         self.z = {f: Series(1.0) for f in FEATURES}
         self.S = Series(1.0)
         self.last_tau: int | None = None
-        # FSM
-        self.armed_at: int | None = None
-        self.peak_t: int | None = None
-        self.peak_S = -math.inf
-        self.cooldown_until = -math.inf
-        self.emitted: list[float] = []  # peak times
-        self.bump = 0.0
-        self.bump_rate = 0.0
-        self.n = 0
+        self.fsm = TriggerFSM(cfg, session_start_utc)
         self.audio_only = False
 
-    # ------------------------------------------------------------ features at content second tau
     def _smoothed(self, f: str, tau: int, chat: ChatFeatures, audio: AudioFeatures, lag: float) -> float:
         if f == "loud":
             w = self.cfg.audio_smooth_s
@@ -75,20 +144,12 @@ class Scorer:
         v = chat.shifted(f, tau - w + 1, tau + 1, lag)
         return float(np.nansum(v))
 
-    def threshold(self, tau: float) -> float:
-        hi = self.cfg.trigger_hi + (self.cfg.audio_only_threshold_bump if self.audio_only else 0.0)
-        return hi + self.current_bump(tau)
-
-    def current_bump(self, tau: float) -> float:
-        return max(0.0, self.bump)
-
     def update(self, now: float, chat: ChatFeatures, audio: AudioFeatures, lag: float, chat_ok: bool
                ) -> list[Candidate]:
         """Score every content second whose features are complete: chat needs chat-UTC tau+lag+1 <= now."""
         self.audio_only = not chat_ok
         tau_max = math.floor(now - (0 if self.audio_only else lag)) - 1
-        audio_head = audio.head_utc or 0
-        tau_max = min(tau_max, math.floor(audio_head) - 1)
+        tau_max = min(tau_max, math.floor(audio.head_utc or 0) - 1)
         if self.last_tau is None:
             self.last_tau = math.floor(self.session_start) - 1
         out = []
@@ -99,11 +160,14 @@ class Scorer:
             self.last_tau = tau
         return out
 
+    def compose(self, zs: dict[str, float]) -> float:
+        if self.audio_only:
+            return zs["loud"]
+        parts = [self.cfg.weights.get(f, 0.0) * zs[f] for f in FEATURES]
+        return float("nan") if any(math.isnan(p) for p in parts) else float(sum(parts))
+
     def _score_second(self, tau: int, chat: ChatFeatures, audio: AudioFeatures, lag: float) -> Candidate | None:
         cfg = self.cfg
-        # decay the over-cap bump linearly back to 0 over over_cap_decay_s
-        if self.bump > 0:
-            self.bump = max(0.0, self.bump - self.bump_rate)
         zs = {}
         for f in FEATURES:
             x = self._smoothed(f, tau, chat, audio, lag)
@@ -112,63 +176,23 @@ class Scorer:
             z = robust_z(x, base, EPS[f])
             self.z[f].set_bin(tau, z)
             zs[f] = z
-        if self.audio_only:
-            S = zs["loud"]
-        else:
-            parts = [cfg.weights.get(f, 0.0) * zs[f] for f in FEATURES if not math.isnan(zs[f])]
-            S = float(sum(parts)) if len(parts) == len(FEATURES) else float("nan")
+        S = self.compose(zs)
         self.S.set_bin(tau, S)
-        if math.isnan(S):
+        trig = self.fsm.step(tau, S, self.audio_only)
+        if trig is None:
             return None
-        return self._fsm(tau, S, zs)
-
-    def _fsm(self, tau: int, S: float, zs: dict) -> Candidate | None:
-        cfg = self.cfg
-        warm = tau - self.session_start >= cfg.warmup_s
-        if self.armed_at is None:
-            if warm and tau >= self.cooldown_until and S >= self.threshold(tau):
-                self.armed_at, self.peak_t, self.peak_S = tau, tau, S
-            return None
-        if S > self.peak_S:
-            self.peak_t, self.peak_S = tau, S
-        if S < cfg.trigger_lo or tau - self.armed_at >= cfg.peak_max_s:
-            c = self._emit()
-            self.armed_at = None
-            return c
-        return None
-
-    def _emit(self) -> Candidate:
-        cfg = self.cfg
-        peak = self.peak_t
-        onset = peak
-        for t in range(peak - 1, peak - 120, -1):
-            v = self.S.get_bin(t)
-            if not math.isnan(v) and v < cfg.onset_level:
-                onset = t
-                break
-        self.cooldown_until = peak + cfg.cooldown_s
-        self.emitted.append(peak)
-        self.n += 1
-        recent = [p for p in self.emitted if p > peak - 3600]
-        if len(recent) > cfg.max_candidates_per_hour:
-            extra = len(recent) - cfg.max_candidates_per_hour
-            self.bump = cfg.over_cap_step * extra
-            self.bump_rate = self.bump / cfg.over_cap_decay_s
-        w0 = onset - cfg.pre_s
-        w1 = peak + cfg.post_s
-        if w1 - w0 > cfg.max_window_s:
-            w0 = w1 - cfg.max_window_s
+        w0, w1 = window_for(cfg, trig.onset, trig.peak)
+        p = trig.peak
         snap = {
-            "S": round(self.peak_S, 3),
-            "z": {f: _r(self.z[f].get_bin(peak)) for f in FEATURES},
-            "x": {f: _r(self.smooth[f].get_bin(peak)) for f in FEATURES},
-            "threshold": round(self.threshold(peak), 3),
+            "S": round(trig.peak_S, 3),
+            "z": {f: _r(self.z[f].get_bin(p)) for f in FEATURES},
+            "x": {f: _r(self.smooth[f].get_bin(p)) for f in FEATURES},
+            "threshold": round(trig.threshold, 3),
             "audio_only": self.audio_only,
         }
-        cid = f"{self.video_id}_{int(peak)}"
-        c = Candidate(cid, self.video_id, float(onset), float(peak), round(self.peak_S, 3), float(w0), float(w1),
-                      float(w1 + cfg.ready_margin_s), snap, self.audio_only)
-        return c
+        return Candidate(f"{self.video_id}_{int(p)}", self.video_id, float(trig.onset), float(p),
+                         round(trig.peak_S, 3), float(w0), float(w1), float(w1 + cfg.ready_margin_s), snap,
+                         self.audio_only)
 
 
 def _r(v: float) -> float | None:

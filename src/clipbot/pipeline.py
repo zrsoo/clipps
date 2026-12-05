@@ -8,6 +8,7 @@ import logging
 import math
 import shutil
 import time
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,7 @@ from .ingest.vod import fetch_meta, fetch_video, parse_video_id
 from .logs import event
 
 log = logging.getLogger(__name__)
+CHAT_KEEP_S = 1800.0  # raw chat kept for judge context
 
 
 class StreamSession:
@@ -39,6 +41,7 @@ class StreamSession:
         self.ring = RingBuffer(buffer_dir, s.buffer.retain_s, s.buffer.min_coverage)
         self.audio = AudioFeatures()
         self.chat = ChatFeatures()
+        self.recent_chat: deque[ChatEvent] = deque()
         self.chat_available = True
         self.last_chat_wall: float | None = None
         self.out_root = out_root
@@ -53,6 +56,15 @@ class StreamSession:
 
     def on_chat(self, ev: ChatEvent) -> None:
         self.chat.add(ev)
+        rc = self.recent_chat
+        rc.append(ev)
+        horizon = ev.ts_utc - CHAT_KEEP_S
+        while rc and rc[0].ts_utc < horizon:
+            rc.popleft()
+
+    def chat_between(self, t0: float, t1: float) -> list[ChatEvent]:
+        """Raw chat events with chat-UTC in [t0, t1)."""
+        return [e for e in self.recent_chat if t0 <= e.ts_utc < t1]
 
     # ---------------------------------------------------------------- clock
     def tick(self, now: float) -> list:
@@ -128,9 +140,15 @@ async def drive_replay(sess: StreamSession, src: ReplayFileSource, chat: ReplayC
     return {"segments": n_segs, "chat_msgs": n_chat, "content_s": t1 - t0, "wall_s": round(time.time() - wall, 2)}
 
 
-def run_replay(s: Settings, source: str, *, speed: str = "max", start_s: float | None = None,
-               end_s: float | None = None, chat_path: Path | None = None, judge: bool = True,
-               render: bool = True, out_dir: Path | None = None, features_png: Path | None = None) -> int:
+def run_replay(s: Settings, source: str, **kw) -> int:
+    replay_session(s, source, **kw)
+    return 0
+
+
+def replay_session(s: Settings, source: str, *, speed: str = "max", start_s: float | None = None,
+                   end_s: float | None = None, chat_path: Path | None = None, judge: bool = True,
+                   render: bool = True, out_dir: Path | None = None, features_png: Path | None = None,
+                   quiet: bool = False) -> tuple["StreamSession", dict]:
     info = _resolve_source(s, source, chat_path)
     cache = s.resolve(s.cache_dir)
     src = ReplayFileSource(info["video"], cache, info["key"], info["start_utc"], s.buffer.segment_s).prepare()
@@ -184,7 +202,9 @@ def run_replay(s: Settings, source: str, *, speed: str = "max", start_s: float |
     if final:
         final(stats)
     shutil.rmtree(buf, ignore_errors=True)
-    return 0
+    stats["range_s"] = [a, b]
+    stats["start_utc"] = info["start_utc"]
+    return sess, stats
 
 
 def plot_features(sess: StreamSession, t0: float, t1: float, png: Path, heatmap=None, start_utc: float = 0.0) -> None:

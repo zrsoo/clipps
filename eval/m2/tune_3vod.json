@@ -1,0 +1,224 @@
+{
+ "top": [
+  {
+   "w": {
+    "n_authors": 0.0,
+    "react": 0.4,
+    "loud": 0.55,
+    "sc_usd": 0.05
+   },
+   "hi": 1.0,
+   "lo": 0.5,
+   "cd": 60.0,
+   "onset": 1.0,
+   "point": 0.3,
+   "bin": 0.8,
+   "per_hour": 20.459,
+   "mean_win": 22.63,
+   "chance_point": 0.121,
+   "chance_bin": 0.481,
+   "lift_point": 0.179,
+   "lift_bin": 0.319,
+   "max_per_hour": 24.735,
+   "min_bin": 0.8
+  },
+  {
+   "w": {
+    "n_authors": 0.0,
+    "react": 0.4,
+    "loud": 0.55,
+    "sc_usd": 0.05
+   },
+   "hi": 1.0,
+   "lo": 0.5,
+   "cd": 60.0,
+   "onset": 0.5,
+   "point": 0.4,
+   "bin": 0.8,
+   "per_hour": 20.459,
+   "mean_win": 25.924,
+   "chance_point": 0.137,
+   "chance_bin": 0.491,
+   "lift_point": 0.263,
+   "lift_bin": 0.309,
+   "max_per_hour": 24.735,
+   "min_bin": 0.8
+  },
+  {
+   "w": {
+    "n_authors": 1.0,
+    "react": 0.0,
+    "loud": 0.0,
+    "sc_usd": 0.0
+   },
+   "hi": 2.0,
+   "lo": 1.0,
+   "cd": 60.0,
+   "onset": 1.5,
+   "point": 0.3,
+   "bin": 0.8,
+   "per_hour": 21.53,
+   "mean_win": 23.237,
+   "chance_point": 0.13,
+   "chance_bin": 0.505,
+   "lift_point": 0.17,
+   "lift_bin": 0.295,
+   "max_per_hour": 25.527,
+   "min_bin": 0.7
+  },
+  {
+   "w": {
+    "n_authors": 0.5,
+    "react": 0.4,
+    "loud": 0.05,
+    "sc_usd": 0.05
+   },
+   "hi": 1.5,
+   "lo": 1.0,
+   "cd": 60.0,
+   "onset": 1.5,
+   "point": 0.233,
+   "bin": 0.8,
+   "per_hour": 21.666,
+   "mean_win": 22.55,
+   "chance_point": 0.127,
+   "chance_bin": 0.505,
+   "lift_point": 0.106,
+   "lift_bin": 0.295,
+   "max_per_hour": 23.122,
+   "min_bin": 0.7
+  },
+  {
+   "w": {
+    "n_authors": 0.0,
+    "react": 0.4,
+    "loud": 0.6,
+    "sc_usd": 0.0
+   },
+   "hi": 1.0,
+   "lo": 0.5,
+   "cd": 60.0,
+   "onset": 1.0,
+   "point": 0.333,
+   "bin": 0.8,
+   "per_hour": 21.982,
+   "mean_win": 22.673,
+   "chance_point": 0.129,
+   "chance_bin": 0.507,
+   "lift_point": 0.204,
+   "lift_bin": 0.293,
+   "max_per_hour": 26.348,
+   "min_bin": 0.8
+  },
+  {
+   "w": {
+    "n_authors": 0.9,
+    "react": 0.0,
+    "loud": 0.05,
+    "sc_usd": 0.05
+   },
+   "hi": 1.75,
+   "lo": 1.0,
+   "cd": 60.0,
+   "onset": 1.5,
+   "point": 0.3,
+   "bin": 0.8,
+   "per_hour": 21.859,
+   "mean_win": 22.67,
+   "chance_point": 0.129,
+   "chance_bin": 0.508,
+   "lift_point": 0.171,
+   "lift_bin": 0.292,
+   "max_per_hour": 26.182,
+   "min_bin": 0.7
+  }
+ ],
+ "best_per_vod": {
+  "4FfnxFDr1rE": {
+   "n": 53,
+   "per_hour": 17.345454545454547,
+   "point": 0.4,
+   "bin": 0.8,
+   "mean_win": 22.169811320754718,
+   "chance_point": 0.10160202140408048,
+   "chance_bin": 0.47377453334379166,
+   "lift_point": 0.29839797859591954,
+   "lift_bin": 0.3262254666562084
+  },
+  "EmzR_UZI5tQ": {
+   "n": 58,
+   "per_hour": 19.295813695591903,
+   "point": 0.2,
+   "bin": 0.8,
+   "mean_win": 23.655172413793103,
+   "chance_point": 0.11944921298318745,
+   "chance_bin": 0.5097080567704408,
+   "lift_point": 0.08055078701681256,
+   "lift_bin": 0.2902919432295592
+  },
+  "WwZx1LvNwas": {
+   "n": 46,
+   "per_hour": 24.734876773711726,
+   "point": 0.3,
+   "bin": 0.8,
+   "mean_win": 22.065217391304348,
+   "chance_point": 0.14132006320877455,
+   "chance_bin": 0.46088561263677424,
+   "lift_point": 0.15867993679122544,
+   "lift_bin": 0.3391143873632258
+  }
+ },
+ "random": {
+  "point": 0.13100000000000006,
+  "bin": 0.48299999999999993
+ },
+ "current": {
+  "agg": {
+   "point": 0.03333333333333333,
+   "bin": 0.19999999999999998,
+   "per_hour": 2.630292276299904,
+   "mean_win": 25.046717171717173,
+   "chance_point": 0.018173840199515363,
+   "chance_bin": 0.08759885745192826,
+   "lift_point": 0.015159493133817972,
+   "lift_bin": 0.11240114254807175,
+   "max_per_hour": 3.659550873301913,
+   "min_bin": 0.1
+  },
+  "per": {
+   "4FfnxFDr1rE": {
+    "n": 8,
+    "per_hour": 2.618181818181818,
+    "point": 0.0,
+    "bin": 0.2,
+    "mean_win": 24.625,
+    "chance_point": 0.017808951357977,
+    "chance_bin": 0.09402443239492131,
+    "lift_point": -0.017808951357977,
+    "lift_bin": 0.1059755676050787
+   },
+   "EmzR_UZI5tQ": {
+    "n": 11,
+    "per_hour": 3.659550873301913,
+    "point": 0.1,
+    "bin": 0.3,
+    "mean_win": 25.181818181818183,
+    "chance_point": 0.025360923173419314,
+    "chance_bin": 0.12783062312779842,
+    "lift_point": 0.07463907682658069,
+    "lift_bin": 0.17216937687220157
+   },
+   "WwZx1LvNwas": {
+    "n": 3,
+    "per_hour": 1.613144137415982,
+    "point": 0.0,
+    "bin": 0.1,
+    "mean_win": 25.333333333333332,
+    "chance_point": 0.011351646067149779,
+    "chance_bin": 0.04094151683306506,
+    "lift_point": -0.011351646067149779,
+    "lift_bin": 0.05905848316693495
+   }
+  }
+ }
+}

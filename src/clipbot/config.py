@@ -52,13 +52,14 @@ class LagCfg(BaseModel):
 
 class DetectCfg(BaseModel):
     weights: dict[str, float] = Field(
-        default_factory=lambda: {"n_authors": 0.40, "react": 0.35, "loud": 0.20, "sc_usd": 0.05}
+        # tuned in M2 on the eval set (eval/history.md); spec's initial guess was 0.40/0.35/0.20/0.05, hi 3.0
+        default_factory=lambda: {"n_authors": 0.10, "react": 0.40, "loud": 0.45, "sc_usd": 0.05}
     )
-    trigger_hi: float = 3.0
-    trigger_lo: float = 1.0
-    onset_level: float = 1.5
+    trigger_hi: float = 1.0
+    trigger_lo: float = 0.5
+    onset_level: float = 0.5
     peak_max_s: float = 20.0
-    cooldown_s: float = 60.0
+    cooldown_s: float = 30.0
     warmup_s: float = 180.0
     max_candidates_per_hour: int = 40
     over_cap_step: float = 0.25

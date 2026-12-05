@@ -1,0 +1,75 @@
+# Eval history
+
+Each entry: date, run dir (`eval/runs/…`, gitignored), config diff vs previous, metrics. Recall@10 is
+reported under two rules (see `src/clipbot/eval/heatmap.py`):
+
+- **point** (SPEC §10.3): GT heatmap-bin *center* lies in the candidate's `[onset−10, peak+10]`
+  (clipped to the window the judge actually sees).
+- **bin**: that window overlaps the GT bin. YouTube heatmaps always have 100 bins, so bin width =
+  VOD length / 100 (67–110 s on this set, 429 s on the 12 h VOD).
+
+`chance` = analytic expected recall of the same number of uniformly placed windows of the same mean
+length (`eval.tune.chance`); `lift` = recall − chance.
+
+## 2026-12-05 · M2 baseline (spec initial config)
+
+Run `eval/runs/m2-series3` (3 VODs, 7.9 h: WwZx1LvNwas, EmzR_UZI5tQ, 4FfnxFDr1rE; RpYRP1PloN0 still
+downloading). Config = SPEC defaults: weights n_authors .40 / react .35 / loud .20 / sc_usd .05,
+trigger_hi 3.0, trigger_lo 1.0, onset_level 1.5, cooldown 60 s.
+
+| metric | value |
+|---|---|
+| candidates/h (mean, max) | 2.6, 3.7 |
+| candidate recall@10 point / bin | 0.033 / 0.20 |
+| chance point / bin | 0.018 / 0.088 |
+
+Diagnosis: S = Σ wᵢ·zᵢ is a weighted *average* of robust z-scores; the features are only partially
+correlated, so S rarely reaches 3.0 even when each feature spikes. Far too few candidates.
+
+## 2026-12-05 · M2 tuning (`python -m clipbot.eval.tune`)
+
+Exact offline replay of `TriggerFSM` over the saved per-feature z-series (`<vid>_series.npz`);
+verified identical to the full pipeline (tuned config: simulator 0.567/0.767 = pipeline 0.567/0.767).
+Grid: weights on a 0.1 simplex (sc_usd ∈ {0, .05}) × trigger_hi {1.0…3.0} × cooldown {30,45,60} ×
+onset_level {0.5,1.0,1.5} = 6,897 configs; constraint ≤ 40 candidates/h on every VOD.
+
+Top by point recall (all ≤ 40/h):
+
+| n_authors | react | loud | sc | hi | cd | onset | point | bin | /h (max) |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.0 | 0.6 | 0.35 | .05 | 1.0 | 30 | 0.5 | 0.600 | 0.800 | 34.0 (37.1) |
+| 0.1 | 0.4 | 0.5 | 0 | 1.0 | 30 | 0.5 | 0.600 | 0.800 | 29.8 (33.9) |
+| 0.5 | 0.2 | 0.3 | 0 | 1.0 | 30 | 0.5 | 0.600 | 0.800 | 37.1 (38.9) |
+| **0.1** | **0.4** | **0.45** | **.05** | **1.0** | **30** | **0.5** | **0.567** | **0.767** | **28.7 (33.9)** |
+
+Top by bin-lift (min bin ≥ 0.7 per VOD): react .4 / loud .55 / sc .05, hi 1.0, cd 60 → point 0.40,
+bin 0.80 at 20.5/h (lift_bin 0.31). Fewer candidates, lower point recall.
+
+**Chosen default** (bold row): within 0.033 of the best point recall, keeps all four signals
+(robustness on unseen streams; superchats are rare in replays but matter live), mean 28.7/h,
+max 33.9/h — under both the 40/h candidate cap and the judge's 40 calls/h.
+Diff: weights .40/.35/.20/.05 → .10/.40/.45/.05; trigger_hi 3.0 → 1.0; trigger_lo 1.0 → 0.5;
+onset_level 1.5 → 0.5; cooldown_s 60 → 30.
+
+## 2026-12-05 · M2 pre-judge eval (tuned default) — gate
+
+Run `eval/runs/m2-prejudge` (copied to `eval/m2/report_prejudge.md`, `metrics_prejudge.json`).
+Config hash `ccd92f8ae93e298c`.
+
+| VOD | h | cands | /h | point | bin | chance point | chance bin | bin width | 1-window point ceiling |
+|---|---|---|---|---|---|---|---|---|---|
+| WwZx1LvNwas | 1.86 | 63 | 33.9 | 0.6 | 0.8 | 0.215 | 0.585 | 67 s | 0.38 |
+| EmzR_UZI5tQ | 3.01 | 81 | 26.9 | 0.5 | 0.7 | 0.187 | 0.641 | 108 s | 0.25 |
+| 4FfnxFDr1rE | 3.06 | 77 | 25.2 | 0.6 | 0.8 | 0.161 | 0.615 | 110 s | 0.23 |
+| **macro** | 7.92 | 221 | **27.9** | **0.567** | **0.767** | 0.188 | 0.614 | | 0.29 |
+
+Gate (SPEC §12 M2: candidate recall@10 ≥ 70% on 3 VODs, ≤ 40 candidates/h):
+- ≤ 40/h: **pass** (max 33.9/h).
+- bin rule: **pass** (0.767 mean, ≥ 0.7 on every VOD), but only +0.15 over chance at this candidate
+  density — bins are 67–110 s wide, so ~28 windows/h cover a lot of the timeline by luck.
+- point rule: **fail** (0.567; 3.0× chance). The heatmap only localizes a moment to a 67–110 s bin;
+  even a perfect detector placing one ~26 s window on the true moment contains the bin *center* only
+  ~23–38 % of the time (column "1-window point ceiling"). 70 % under the point rule is reachable only
+  by firing many overlapping windows, i.e. by spamming the judge.
+
+Held-out check pending: RpYRP1PloN0 (12 h) was not used for tuning.

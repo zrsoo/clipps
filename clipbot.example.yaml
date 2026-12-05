@@ -5,10 +5,11 @@ watch: {poll_s: 45}
 buffer: {dir: ./buffer, retain_s: 600, segment_s: 2}
 ingest: {max_height: 1080, cookies_file: secrets/cookies.txt, proxy: null}   # cookies used only if present
 detect:
-  weights: {n_authors: 0.40, react: 0.35, loud: 0.20, sc_usd: 0.05}
-  trigger_hi: 3.0
-  trigger_lo: 1.0
-  cooldown_s: 60
+  weights: {n_authors: 0.10, react: 0.40, loud: 0.45, sc_usd: 0.05}   # M2-tuned, see eval/history.md
+  trigger_hi: 1.0
+  trigger_lo: 0.5
+  onset_level: 0.5
+  cooldown_s: 30
   warmup_s: 180
   max_candidates_per_hour: 40
   pre_s: 30

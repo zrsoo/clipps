@@ -11,6 +11,9 @@ from clipbot.features.chat import ChatFeatures, Lexicon
 from clipbot.ingest.chat import ChatEvent
 
 T0 = 1_700_000_000
+# the spec's initial (pre-tuning) detector: strict threshold, 60s cooldown; FSM mechanics tests pin it
+SPEC_CFG = DetectCfg(weights={"n_authors": 0.40, "react": 0.35, "loud": 0.20, "sc_usd": 0.05}, trigger_hi=3.0,
+                     trigger_lo=1.0, onset_level=1.5, cooldown_s=60.0)
 
 
 def build(n_s: int, spikes: dict[int, float], base_authors: float = 8.0, seed: int = 0, regime: tuple | None = None,
@@ -80,7 +83,7 @@ def test_warmup_respected():
 def test_cooldown_respected():
     n = 1200
     chat, audio = build(n, {600: 3.0, 640: 3.0, 760: 3.0})
-    _, cands = run_scorer(chat, audio, n)
+    _, cands = run_scorer(chat, audio, n, DetectCfg(cooldown_s=60.0))
     peaks = [c.peak_utc - T0 for c in cands]
     assert len(peaks) == 2, peaks  # 640 suppressed by 60s cooldown after ~600
     assert peaks[1] >= 755
@@ -92,10 +95,22 @@ def test_regime_shift_no_trigger_storm():
     one per 60s. After that: silence for the remaining 15 minutes."""
     n = 1800
     chat, audio = build(n, {}, regime=(600, 3.0, 6.0))
-    _, cands = run_scorer(chat, audio, n)
+    _, cands = run_scorer(chat, audio, n, SPEC_CFG)
     peaks = [c.peak_utc - T0 for c in cands]
     assert 1 <= len(peaks) <= 3, peaks
     assert all(600 <= p < 600 + 150 + 20 for p in peaks), peaks
+
+
+def test_regime_shift_tuned_default_stays_under_cap():
+    """The tuned default (hi=1.0) is deliberately sensitive; under a permanent regime shift it must
+    still stay within max_candidates_per_hour and fire nothing before the shift."""
+    n = 1800
+    chat, audio = build(n, {}, regime=(600, 3.0, 6.0))
+    cfg = DetectCfg()
+    _, cands = run_scorer(chat, audio, n, cfg)
+    peaks = [c.peak_utc - T0 for c in cands]
+    assert peaks and min(peaks) >= 600, peaks
+    assert len(peaks) <= cfg.max_candidates_per_hour * n / 3600, peaks
 
 
 def test_rolling_helpers():

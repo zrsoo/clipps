@@ -2,14 +2,15 @@ from pathlib import Path
 
 import pytest
 
-from clipbot.config import load_settings
+from clipbot.config import DetectCfg, load_settings
 from clipbot.media import Encoder
 
 
 def test_defaults_match_spec():
     s = load_settings(Path("clipbot.example.yaml"))
     assert s.channels == ["@IShowSpeed", "@adinross"]
-    assert s.detect.weights == {"n_authors": 0.40, "react": 0.35, "loud": 0.20, "sc_usd": 0.05}
+    assert s.detect.weights == {"n_authors": 0.10, "react": 0.40, "loud": 0.45, "sc_usd": 0.05}  # M2-tuned
+    assert s.detect.weights == DetectCfg().weights and s.detect.trigger_hi == DetectCfg().trigger_hi
     assert s.judge.backend == "claude_code"
     assert (s.judge.min_score, s.judge.min_len_s, s.judge.max_len_s) == (7, 10, 20)
     assert s.buffer.retain_s == 600 and s.watch.poll_s == 45

@@ -1,4 +1,4 @@
-﻿# eval set selected 2026-12-05 20:18Z by clipbot.eval.select
+# eval set selected 2026-12-05 20:18Z by clipbot.eval.select
 # criteria: was_live, duration >= 90 min, chat replay available, heatmap present
 # most recent first; skipped entries listed with reasons
 # user decision 2026-12-05: no @adinross YouTube VOD qualifies (all lack chat replay), so the 2 Adin slots use

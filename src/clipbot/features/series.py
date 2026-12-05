@@ -34,7 +34,8 @@ class Series:
         return j
 
     def set_bin(self, i: int, value: float) -> None:
-        self._v[self._ensure(i)] = value
+        j = self._ensure(i)  # must run before reading self._v (it may reallocate)
+        self._v[j] = value
 
     def add_bin(self, i: int, value: float) -> None:
         j = self._ensure(i)
