@@ -7,7 +7,7 @@ from clipbot.clip.fx import SpeedSpan, TimeMap, plan_speed
 from clipbot.clip.judge import ClipDecision, SpeedFx, decision_schema
 from clipbot.config import EffectsCfg
 
-CFG = EffectsCfg()
+CFG = EffectsCfg(zoom_enabled=True)  # exercise the zoom path; it is off by default
 
 
 def words(*spans):

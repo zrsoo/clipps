@@ -160,7 +160,7 @@ class BeatsCfg(BaseModel):
 
 class EffectsCfg(BaseModel):
     """Zoom punches on beats and the judge's speed span (clip/fx.py)."""
-    zoom_enabled: bool = True
+    zoom_enabled: bool = False  # off by default: punches on every beat read as twitchy
     zoom_amount: float = 0.15  # punch peak: 1.15x
     zoom_attack_s: float = 0.06  # time to reach the peak
     zoom_decay_s: float = 0.18  # ease-back time constant
