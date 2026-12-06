@@ -19,6 +19,17 @@ def slugify(s: str, n: int = 48) -> str:
     return (s[:n].rstrip("-")) or "clip"
 
 
+# Windows-forbidden filename characters → lookalikes, so the filename reads as the posting title
+_FN_SWAP = str.maketrans({"?": "？", ":": "꞉", '"': "'", "/": "∕", "\\": "∖", "<": "‹", ">": "›", "|": "ǀ", "*": "∗"})
+
+
+def filename_title(title: str, n: int = 100) -> str:
+    """The posting title as a filename: same text, forbidden characters swapped for lookalikes."""
+    s = re.sub(r"[\x00-\x1f]", " ", title.translate(_FN_SWAP))
+    s = re.sub(r"\s+", " ", s).strip()[:n].rstrip(" .")
+    return s or "clip"
+
+
 def atomic_write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
@@ -42,11 +53,12 @@ class Store:
         self._lock = threading.Lock()
 
     def clip_base(self, peak_utc: float, title: str) -> Path:
-        hhmmss = local_dt(peak_utc).strftime("%H%M%S")
-        base = self.dir / f"{hhmmss}_{slugify(title)}"
+        """<dir>/<posting title> (the filename is the title the clip is posted under); ` (2)` etc. on a clash."""
+        name = filename_title(title)
+        base = self.dir / name
         k = 2
-        while base.with_suffix(".mp4").exists():
-            base = self.dir / f"{hhmmss}_{slugify(title)}-{k}"
+        while (self.dir / f"{base.name}.mp4").exists():
+            base = self.dir / f"{name} ({k})"
             k += 1
         return base
 

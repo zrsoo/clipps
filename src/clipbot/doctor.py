@@ -281,7 +281,128 @@ def check_disk(s: Settings) -> Check:
     return Check("disk free", OK if free >= 20 else WARN, f"{free:.0f} GB at {probe_dir}")
 
 
-def run_doctor(s: Settings, update: bool = False, quick: bool = False) -> tuple[list[Check], dict]:
+# --- capacity benchmark (`clipbot doctor --bench`): can this computer run the whole pipeline? ---
+# Measured on a real raw stream window: ASR with the model the pipeline would pick, and a fill_blur render
+# (the heavier layout) at 1080x1920 with the encoder the pipeline would pick. Thresholds leave headroom for
+# live mode, where several candidate windows can queue up at once. MEGATRON (RTX 5070 Ti) for reference:
+# see docs/posting-setup.md.
+BENCH_ASR_OK, BENCH_ASR_MIN = 10.0, 4.0  # x real time
+BENCH_RENDER_OK, BENCH_RENDER_MIN = 2.0, 1.0
+BENCH_SECONDS = 60.0
+
+
+def _bench_source(s: Settings, src: Path | None) -> Path | None:
+    if src:
+        return src if src.is_file() else None
+    out = s.resolve(s.output_dir)
+    for pat in ("_raw/*/*.mp4", "**/*.mp4"):
+        files = sorted(out.glob(pat), key=lambda q: q.stat().st_size, reverse=True)
+        if files:
+            return files[0]
+    return None
+
+
+def _nvidia_gpus() -> list[tuple[str, int]]:
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        return []
+    cp = subprocess.run([smi, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                        capture_output=True, text=True)
+    out = []
+    for line in cp.stdout.strip().splitlines() if cp.returncode == 0 else []:
+        name, _, mib = line.rpartition(",")
+        out.append((name.strip(), int(float(mib))))
+    return out
+
+
+def _grade(x: float, ok: float, minimum: float) -> str:
+    return OK if x >= ok else WARN if x >= minimum else FAIL
+
+
+def check_capacity(s: Settings, src: Path | None = None) -> list[Check]:
+    from . import gpu
+
+    out: list[Check] = []
+    gpus = _nvidia_gpus()
+    if gpus:
+        for name, mib in gpus:
+            out.append(Check("bench gpu", OK if mib >= 4096 else WARN, f"{name}, {mib / 1024:.1f} GB VRAM"))
+    else:
+        out.append(Check("bench gpu", FAIL, "no NVIDIA GPU (nvidia-smi not found): ASR would fall back to CPU"))
+
+    clip = _bench_source(s, src)
+    if clip is None:
+        out.append(Check("bench source", FAIL, f"no .mp4 under {s.resolve(s.output_dir)}; pass --bench-src <file>"))
+        return out
+    cp = subprocess.run([media.ffprobe(), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                         str(clip)], capture_output=True, text=True)
+    try:
+        dur = min(BENCH_SECONDS, float(cp.stdout.strip()))
+    except ValueError:
+        dur = BENCH_SECONDS
+    out.append(Check("bench source", INFO, f"{clip} ({dur:.0f}s used)"))
+
+    # ASR: same model choice and decode parameters as the pipeline
+    model, device, ct = gpu.pick_asr(s.asr.model, s.asr.device, s.asr.compute_type)
+    asr_x = 0.0
+    try:
+        from .features.audio import SR, decode_pcm
+
+        m = gpu.load_whisper(model, device, ct)
+        used = f"{model} on {m.model.device}/{ct}"
+        audio = decode_pcm(clip, ss=0.0, t=dur).astype("float32") / 32768.0
+        secs = len(audio) / SR
+        t = time.time()
+        segs, _ = m.transcribe(audio, word_timestamps=True, vad_filter=True, beam_size=5,
+                               condition_on_previous_text=False)
+        n_words = sum(len(x.words or []) for x in segs)
+        el = time.time() - t
+        asr_x = secs / max(el, 1e-6)
+        st = _grade(asr_x, BENCH_ASR_OK, BENCH_ASR_MIN)
+        if m.model.device != "cuda" or model != "large-v3-turbo":
+            st = FAIL  # CPU fallback uses the small model: worse captions, not just slower
+        out.append(Check("bench asr", st, f"{used}: {secs:.0f}s audio in {el:.1f}s = {asr_x:.1f}x real time "
+                                          f"({n_words} words; need >= {BENCH_ASR_MIN:g}x, good >= {BENCH_ASR_OK:g}x)"))
+    except Exception as e:  # noqa: BLE001
+        out.append(Check("bench asr", FAIL, f"{model} on {device}: {type(e).__name__}: {e}"))
+
+    # Render: fill_blur graph at 1080x1920/60fps into an mp4, like render.py
+    rnd_x = 0.0
+    try:
+        import tempfile
+
+        enc, _ = media.detect_encoder(s.render.encoder)
+        W, H, sw = 1080, 1920, int(1080 * s.render.fg_zoom) // 2 * 2
+        fg = (f"[0:v]split[b0][f0];[b0]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+              f"gblur=sigma=30[bg];[f0]scale={sw}:-2:flags=lanczos,crop={W}:ih:(iw-{W})/2:0[fg];"
+              f"[bg][fg]overlay=0:(H-h)/2,fps={s.render.fps_max},format={enc.pix_fmt}[v]")
+        with tempfile.TemporaryDirectory(prefix="clipbot_bench_") as td:
+            cmd = [media.ffmpeg(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-t", f"{dur:.3f}",
+                   "-i", str(clip), "-filter_complex", fg, "-map", "[v]", "-map", "0:a?", *enc.args(),
+                   "-c:a", "aac", "-b:a", "192k", str(Path(td) / "bench.mp4")]
+            t = time.time()
+            cp = subprocess.run(cmd, capture_output=True, text=True)
+            el = time.time() - t
+        if cp.returncode != 0:
+            raise RuntimeError((cp.stderr or "ffmpeg failed").strip().splitlines()[-1])
+        rnd_x = dur / max(el, 1e-6)
+        out.append(Check("bench render", _grade(rnd_x, BENCH_RENDER_OK, BENCH_RENDER_MIN),
+                         f"{enc.name}, fill_blur 1080x1920@{s.render.fps_max}: {dur:.0f}s in {el:.1f}s = "
+                         f"{rnd_x:.1f}x real time (need >= {BENCH_RENDER_MIN:g}x, good >= {BENCH_RENDER_OK:g}x)"))
+    except Exception as e:  # noqa: BLE001
+        out.append(Check("bench render", FAIL, f"{type(e).__name__}: {e}"))
+
+    sts = {c.status for c in out if c.name.startswith("bench") and c.status != INFO}
+    verdict = FAIL if FAIL in sts else WARN if WARN in sts else OK
+    msg = {OK: "this computer can run the whole pipeline (watch/replay + render + posting)",
+           WARN: "can run the pipeline, with little headroom: keep to one or two channels at a time",
+           FAIL: "too slow or no CUDA: keep watch/replay/render on MEGATRON, post from here"}[verdict]
+    out.append(Check("capacity", verdict, msg))
+    return out
+
+
+def run_doctor(s: Settings, update: bool = False, quick: bool = False, bench: bool = False,
+               bench_src: Path | None = None) -> tuple[list[Check], dict]:
     checks: list[Check] = [check_python()]
     checks += check_ffmpeg()
     if media.find_tool("ffmpeg"):
@@ -295,6 +416,8 @@ def run_doctor(s: Settings, update: bool = False, quick: bool = False) -> tuple[
     checks += check_asr(s, load_model=not quick)
     checks += check_claude(s, ping=not quick)
     checks.append(check_disk(s))
+    if bench:
+        checks += check_capacity(s, bench_src)
     summary = {c.name: {"status": c.status, "detail": c.detail} for c in checks}
     return checks, summary
 

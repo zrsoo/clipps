@@ -27,7 +27,7 @@ uv run clipbot doctor
 - CUDA and an ASR model load with a 2 s transcription.
 - The Claude login, with a live structured-output judge call, and free disk space.
 
-Use `doctor --quick` to skip the network checks, the model load and the judge ping.
+Use `doctor --quick` to skip the network checks, the model load and the judge ping. `doctor --bench` also times speech recognition and a render on a real raw window and says whether this computer can run the whole pipeline (thresholds and MEGATRON's numbers: `docs/posting-setup.md`).
 
 ## Auth
 
@@ -60,7 +60,7 @@ not a bot" (see Troubleshooting).
 | `clipbot review [--dir eval/runs/<run>]` | Local review UI at http://127.0.0.1:8765. Plays each accepted clip with 👍/👎 and a note, writes `labels.jsonl`, and shows precision. |
 | `clipbot review --near-misses` | The same UI over `review/`: clips that scored just under the judge's bar (6). A 👍 queues the clip for posting, approved. Clips that clear the bar are queued automatically (see `docs/posting-runbook.md`). |
 | `clipbot render <clip.json \| <cid>.pending.json> [--judge] [--layout center_crop\|fill_blur]` | Re-renders a clip in place (for example to change the layout), or judges and then renders a deferred or over-budget candidate. |
-| `clipbot doctor [--update] [--quick]` | Environment checks. `--update` upgrades yt-dlp. |
+| `clipbot doctor [--update] [--quick] [--bench]` | Environment checks. `--update` upgrades yt-dlp; `--bench` times ASR and a render (can this computer run everything?). |
 
 ### Output
 

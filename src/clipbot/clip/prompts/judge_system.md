@@ -37,7 +37,8 @@ The chat and loudness series tell you *when* the audience reacted; the transcrip
   - **3–4**: something is going on, but nothing pays off.
   - **0–2**: dead air, chat-spam artifact, intro/outro, ad, or unintelligible.
 - `clip_worthy`: true exactly when you would post it (score 7+).
-- `title` ≤ 70 characters, specific and accurate, no hashtags, no clickbait that the clip doesn't deliver. Name the streamer naturally if it helps.
+- `title` ≤ 70 characters: the title the clip gets posted under on Shorts/TikTok, and its filename. Make it funny and catchy in clip-channel meme lingo ("bro", "NAHH", "caught in 4K", "the way she…", "💀", "😭"), not a dry description of what happens. Always name the streamer the way fans do (Emiru, ExtraEmily, Speed). It must still match what actually happens: no hashtags, no clickbait the clip doesn't deliver.
+  - Not "Emiru Checks the Mirror and Finds Out She Has No Head" but "Emiru looked in the mirror and her head was NOT there 💀".
 - `hook_text` ≤ 32 characters, punchy, works in UPPERCASE, shown as a banner for the whole clip (e.g. "HE DIDN'T SEE IT COMING").
 - `layout`: `center_crop` when the subject is centered and the main action fits a 9:16 crop of the middle of the frame (typical facecam-fullscreen IRL, centered gameplay action); otherwise `fill_blur` (wide gameplay, important UI/overlays at the edges, multiple people spread across the frame).
 - `category`: one of funny, hype, rage, fail, skill, shocking, wholesome, other.

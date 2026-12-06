@@ -29,6 +29,9 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--update", action="store_true", help="upgrade yt-dlp")
     d.add_argument("--quick", action="store_true", help="skip network, model load and judge ping")
     d.add_argument("--json", type=Path, default=None, help="also write results as JSON")
+    d.add_argument("--bench", action="store_true",
+                   help="also time ASR and a render on a real clip: can this computer run the whole pipeline?")
+    d.add_argument("--bench-src", type=Path, default=None, help="--bench input (default: largest raw window in output_dir)")
 
     w = sub.add_parser("watch", help="long-running live mode (all configured YouTube @handles, kick:<slug> and twitch:<login> channels)")
     w.add_argument("--video", default=None, help="run one live session on this live stream instead: YouTube video id/URL, a Kick channel URL (https://kick.com/<slug>) / kick:<slug>, or a Twitch channel URL (https://www.twitch.tv/<login>) / twitch:<login>")
@@ -94,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "doctor":
         from .doctor import print_checks, run_doctor
 
-        checks, summary = run_doctor(s, update=args.update, quick=args.quick)
+        checks, summary = run_doctor(s, update=args.update, quick=args.quick, bench=args.bench, bench_src=args.bench_src)
         print_checks(checks)
         if args.json:
             args.json.parent.mkdir(parents=True, exist_ok=True)

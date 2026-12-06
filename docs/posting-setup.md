@@ -1,19 +1,48 @@
-# Setting up the posting runs on a computer
+# Moving clipbot to the laptop
 
-The nightly posting runs (`docs/posting-runbook.md`) run on the laptop, **bad-omen**. A scheduled task only runs on the computer whose Claude app created it, and each run uses that computer's own files and browser. So everything below has to be done **on the laptop**.
+The nightly posting runs (`docs/posting-runbook.md`) run on the laptop, **bad-omen**. If the laptop's GPU is fast enough (step 2), everything else moves there too: watch/replay, judging and rendering. A scheduled task only runs on the computer whose Claude app created it, and each run uses that computer's own files and browser. So everything below has to be done **on the laptop**, in a Claude session started in the laptop's own `C:\hustle\clipps` folder. A session started from the laptop in the folder MEGATRON shares through Remote Control still runs on MEGATRON.
 
-**Only one computer may run the posting task.** The queue is a file on that computer's disk, and two computers with their own copies would post the same clips twice (a repost strike). When the laptop takes over, delete the task on MEGATRON.
+**Only one computer may run the posting task.** The queue is a file on that computer's disk, and two computers with their own copies would post the same clips twice (a repost strike). MEGATRON's task is turned off when the transfer zip is made; delete it once the laptop's task works.
 
 ## 1. Code and data
 
-1. Clone or pull the repo (`https://github.com/zrsoo/clipps`) and run `uv sync`.
-2. Run `uv run clipbot doctor`. It checks ffmpeg and the hardware encoder, the ASR model and Claude auth.
-3. Copy the runtime folders from the computer that has them. They're gitignored, so git doesn't carry them:
-   - `buffer/`: the queue (`post-queue.json`) and the upload copies. Needed for posting.
-   - `clips/` and `review/`: the rendered clips and the near misses waiting for a rating.
-   Copy them **after** the old computer's last run, and delete its task right away, so only one copy of the queue is ever live.
+1. Clone the repo to the same path as on MEGATRON. The task prompt and Claude's memory folder both depend on that path:
 
-## 2. Browser
+   ```powershell
+   git clone https://github.com/zrsoo/clipps C:\hustle\clipps
+   ```
+
+   Then, in that folder, run `uv sync` and `uv run clipbot doctor`. Doctor checks ffmpeg and the hardware encoder, the ASR model and Claude auth.
+
+2. Unpack the transfer zip from MEGATRON (`C:\hustle\clipps-transfer.zip`) over the clone. Use `tar`: Explorer can garble the emoji in clip filenames.
+
+   ```powershell
+   tar -xf "$env:USERPROFILE\Downloads\clipps-transfer.zip" -C C:\hustle\clipps
+   ```
+
+   (Change the first path to wherever the zip is.) It holds what git doesn't carry: `buffer\` (the post queue and upload copies), `clips\` (rendered clips and the raw windows in `clips\_raw\`), `logs\`, `eval\runs\` (eval runs and review ratings), `tests\.fixtures\` and the meme sound effects in `assets\beats\`. It leaves out `cache\` (150 GB of stream VODs); replays download what they need again.
+
+3. Move Claude's memory into place. The zip carries it in `_claude_memory\`:
+
+   ```powershell
+   New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\projects\C--hustle-clipps\memory"; Move-Item C:\hustle\clipps\_claude_memory\* "$env:USERPROFILE\.claude\projects\C--hustle-clipps\memory\"; Remove-Item C:\hustle\clipps\_claude_memory
+   ```
+
+## 2. Can the laptop run everything?
+
+```powershell
+uv run clipbot doctor --bench
+```
+
+This times speech recognition and a render on a real raw window from `clips\_raw\`, with the model and encoder the pipeline would pick. It ends with a `capacity` line:
+
+- **OK**: move everything to the laptop. Run watch/replay there from now on.
+- **WARN**: it works with little headroom. Run the pipeline there, one or two channels at a time.
+- **FAIL** (no NVIDIA GPU, CPU fallback, or slower than real time): keep watch/replay/render on MEGATRON and only post from the laptop. Rendered clips then have to be moved to the laptop's queue, which needs its own setup; ask Claude.
+
+The thresholds are 4x real time for speech recognition (10x is good) and 1x for the render (2x is good). MEGATRON (RTX 5070 Ti, 16 GB) for comparison: speech recognition 41x, render 4.9x (h264_nvenc).
+
+## 3. Browser
 
 Chrome or Edge with the Claude in Chrome extension, connected to the same Claude account, and signed in to:
 
@@ -25,7 +54,7 @@ Chrome or Edge with the Claude in Chrome extension, connected to the same Claude
 
 Runs pick the browser on the computer they run on by comparing its CPU core count and GPU with the computer's own, so it doesn't matter that MEGATRON's browser is connected to the account too.
 
-## 3. Power
+## 4. Power
 
 The laptop must be on, plugged in and awake at 01:45. Claude's "keep awake while working" only holds while a session is working, and a closed lid sleeps anyway. In PowerShell:
 
@@ -43,7 +72,7 @@ powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0; powercfg /seta
 
 The last one makes closing the lid do nothing while plugged in. Windows Update restarts can also close the app, so set active hours to cover the night, or check the app is open in the evening.
 
-## 4. The scheduled task
+## 5. The scheduled task
 
 In the Claude app on the laptop, open a session in the repo folder with **Bypass permissions** mode selected, and ask Claude to create a scheduled task with:
 
@@ -54,7 +83,7 @@ In the Claude app on the laptop, open a session in the repo folder with **Bypass
 
 A task created in Bypass mode keeps it, so runs don't stop at permission prompts with nobody there to approve them. Then use the task's **Run now** once: it's outside the posting window, so the run should only log that and stop. That confirms the task starts and can write `logs/posting-runs.md` without asking for anything.
 
-Finally, delete the `campaign-post-slot-c` task on MEGATRON.
+Finally, delete the `campaign-post-slot-c` task on MEGATRON (it was turned off when the zip was made).
 
 ## Task prompt
 

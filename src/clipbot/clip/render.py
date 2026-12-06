@@ -144,7 +144,7 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
     extra_inputs, sfx_idx, img_idx = beats.ffmpeg_inputs(placed, 1)
     ass, cap_stats = build_ass(words, odur, s.captions, cap_y, dec.hook_text, s.asr.min_word_prob)
     base = base_path or sess.store.clip_base(c.peak_utc, dec.title)
-    out_mp4, out_json, out_jpg = base.with_suffix(".mp4"), base.with_suffix(".json"), base.with_suffix(".jpg")
+    out_mp4, out_json, out_jpg = (base.with_name(base.name + x) for x in (".mp4", ".json", ".jpg"))  # titles may contain dots
     tmpdir = Path(tempfile.mkdtemp(prefix="clipbot_render_"))
     try:
         (tmpdir / "captions.ass").write_text(ass, encoding="utf-8")

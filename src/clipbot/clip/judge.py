@@ -45,7 +45,7 @@ class ClipDecision(BaseModel):
     start_s: float = Field(description="seconds relative to window start")
     end_s: float
     peak_s: float
-    title: str = Field(description="<= 70 chars, no hashtags, no clickbait lies")
+    title: str = Field(description="<= 70 chars posting title in meme lingo, names the streamer, no hashtags, no clickbait lies")
     hook_text: str = Field(description="<= 32 chars, punchy, uppercase-friendly")
     layout: Layout
     duplicate_of_recent: bool
