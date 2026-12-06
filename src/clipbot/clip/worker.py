@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..gpu import pick_asr
 from ..logs import event
-from ..store import atomic_write_json, local_dt
+from ..store import Store, atomic_write_json, local_dt
 from .asr import AsrPool, all_words
 from .frames import sample_frames
 from .judge import (BudgetGuard, JudgeError, JudgeInput, RateLimited, Refused, make_judge, post_validate,
@@ -163,6 +163,8 @@ class ClipWorker:
             rec["vod_t"] = c.window_start_utc + fin.start_s - sess.replay_info["start_utc"]
         ts = local_dt(c.peak_utc).strftime("%H:%M:%S")
         if not fin.accept:
+            if self._is_near_miss(dec, rec):
+                return await self._render_near_miss(job, dec, fin, asr, rec, res, ts, t_start)
             tm["worker_s"] = round(time.time() - t_start, 2)
             event(log, f"[{sess.channel.lstrip('@')} {ts}] {c.id} S={c.score_max:.1f} → REJECT {dec.score}/10 "
                        f"({fin.reason}) \"{dec.title}\" judge {res.duration_s:.0f}s", console=True)
@@ -195,12 +197,63 @@ class ClipWorker:
         rec["latency"] = self._latency(job)
         if rec.get("sidecar_path"):
             self._finish_sidecar(rec, job, dec, fin, asr)
+            if s.queue.auto_queue and base_path is None and self._main_output():
+                await self._enqueue(Path(rec["clip_path"]), "cleared the bar (auto-approved)")
         ready = rec["latency"].get("total_from_peak_s")
         event(log, f"[{sess.channel.lstrip('@')} {ts}] {c.id} S={c.score_max:.1f} → ACCEPT {dec.score}/10 "
                    f"\"{dec.title}\" {fin.end_s - fin.start_s:.1f}s"
                    + (f" ready in {ready:.0f}s" if ready is not None and sess.mode == 'live' else "")
                    + f" (${res.cost_usd:.2f})", console=True)
         return {**rec, "status": "accepted", "console_logged": True}
+
+    # ------------------------------------------------------------------ post queue hand-off
+
+    def _main_output(self) -> bool:
+        """Only clips rendered into the configured output dir go to the post queue (not eval runs or `--out`)."""
+        try:
+            return Path(self.sess.store.out_root).resolve() == self.s.resolve(self.s.output_dir).resolve()
+        except (AttributeError, OSError):
+            return False
+
+    def _is_near_miss(self, dec, rec: dict) -> bool:
+        lo = self.s.queue.review_min_score
+        if lo is None or not self.render_enabled or dec.duplicate_of_recent or not self._main_output():
+            return False
+        if not lo <= dec.score < self.s.judge.min_score:
+            return False
+        return not overlapping(self.accepted_spans, rec["final_start_utc"], rec["final_end_utc"],
+                               self.s.judge.dedupe_min_overlap_s)
+
+    async def _render_near_miss(self, job, dec, fin, asr, rec: dict, res, ts: str, t_start: float) -> dict:
+        """Render a clip that scored just under the bar into review_dir, for the user to rate (a 👍 queues it)."""
+        from .render import render_clip
+
+        s, sess, c, tm = self.s, self.sess, job.cand, job.timings
+        layout = s.render.layout
+        if layout != "auto" and dec.layout != layout:
+            dec = dec.model_copy(update={"layout": layout})
+        review = Store(s.resolve(s.queue.review_dir), sess.channel, sess.video_id, sess.session_start_utc)
+        t = time.time()
+        rec.update(await render_clip(sess, job, dec, fin, asr, review.clip_base(c.peak_utc, dec.title)))
+        tm["render_s"] = round(time.time() - t, 2)
+        tm["worker_s"] = round(time.time() - t_start, 2)
+        rec["latency"] = self._latency(job)
+        self._finish_sidecar(rec, job, dec, fin, asr)
+        event(log, f"[{sess.channel.lstrip('@')} {ts}] {c.id} S={c.score_max:.1f} → NEAR MISS {dec.score}/10 "
+                   f"\"{dec.title}\" → {s.queue.review_dir}/ for review (${res.cost_usd:.2f})", console=True)
+        return {**rec, "status": "near_miss", "note": f"score {dec.score} < {s.judge.min_score}; rendered for review",
+                "console_logged": True}
+
+    async def _enqueue(self, clip: Path, origin: str) -> None:
+        from ..post_queue import enqueue
+
+        try:
+            it = await asyncio.to_thread(enqueue, clip, approved=True, origin=origin)
+            if it:
+                event(log, f"  post queue #{it['id']} [{it['campaign'] or 'no campaign'}]: {it['title']}", console=True)
+        except Exception as e:  # noqa: BLE001 — the clip is rendered; queueing can be redone by hand
+            event(log, f"  post queue failed for {clip.name}: {e}  (queue it with scripts/post_queue.py add)",
+                  console=True, level=logging.WARNING)
 
     def _latency(self, job) -> dict:
         c, tm = job.cand, job.timings

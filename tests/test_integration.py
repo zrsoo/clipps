@@ -91,3 +91,32 @@ def test_replay_slice_end_to_end(tmp_path, monkeypatch):
     assert d["render"]["layout"] == "center_crop" and d["judge"]["layout"] == "center_crop"
     v = next(x for x in media.probe(side.with_suffix(".mp4"))["streams"] if x["codec_type"] == "video")
     assert (v["width"], v["height"]) == (1080, 1920)
+
+
+def test_replay_queue_handoff(tmp_path, monkeypatch):
+    """Into the main output dir: clips that clear the bar go to the post queue (approved); near misses
+    render into review_dir instead and are not queued."""
+    video, chat = _fixture()
+    queued = []
+    monkeypatch.setattr("clipbot.post_queue.enqueue", lambda clip, **kw: queued.append((Path(clip), kw)) or None)
+    from clipbot.pipeline import replay_session
+
+    out, review = tmp_path / "out", tmp_path / "review"
+    for score, want in ((6, "near_miss"), (8, "accepted")):
+        judge = RecordedJudge()
+        judge.dec = judge.dec.model_copy(update={"score": score, "clip_worthy": True, "duplicate_of_recent": False})
+        monkeypatch.setattr("clipbot.clip.worker.make_judge", lambda cfg, workdir, j=judge: j)
+        s = load_settings(None, {"cache_dir": str(tmp_path / "cache"), "buffer": {"dir": str(tmp_path / "buffer")},
+                                 "output_dir": str(out), "queue": {"review_dir": str(review)}})
+        queued.clear()
+        sess, stats = replay_session(s, str(video), chat_path=chat, out_dir=out, quiet=True)
+        recs = [r for r in sess.runner.records if r["status"] == want]
+        assert recs, [r["status"] for r in sess.runner.records]
+        for r in recs:
+            assert Path(r["clip_path"]).exists() and Path(r["sidecar_path"]).exists()
+        if want == "near_miss":
+            assert all(Path(r["clip_path"]).is_relative_to(review) for r in recs) and not queued
+        else:
+            assert all(Path(r["clip_path"]).is_relative_to(out) for r in recs)
+            assert sorted(c for c, _ in queued) == sorted(Path(r["clip_path"]) for r in recs)
+            assert all(kw["approved"] for _, kw in queued)

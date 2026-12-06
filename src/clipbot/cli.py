@@ -55,6 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     v = sub.add_parser("review", help="local review UI at http://127.0.0.1:8765, writes labels.jsonl")
     v.add_argument("--dir", type=Path, default=None, help="eval run dir (default: latest under eval/runs)")
+    v.add_argument("--near-misses", action="store_true",
+                   help="rate the near misses in queue.review_dir (review/); a 👍 queues the clip for posting")
     v.add_argument("--port", type=int, default=8765)
     v.add_argument("--no-browser", action="store_true")
 
@@ -122,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "review":
         from .eval.review_server import serve
 
-        return serve(s, args.dir, port=args.port, open_browser=not args.no_browser)
+        return serve(s, args.dir, port=args.port, open_browser=not args.no_browser, near_misses=args.near_misses)
 
     if args.cmd == "render":
         from .rerender import rerender

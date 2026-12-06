@@ -31,3 +31,8 @@ captions: {font: Montserrat-Black, size: 96, highlight: "#FFE600", max_words: 3,
 beats: {enabled: true, max_per_clip: 5, sfx_rms_db: -16, duck_db: -6, img_dur_s: 0.5}  # meme sounds/images, assets/beats/README.md
 effects: {zoom_enabled: false, zoom_amount: 0.15, speed_enabled: true, slow_factor: 0.7, fast_factor: 1.5}  # zoom punches, slowed/sped-up span
 workers: auto
+
+queue:                            # hand-off to the post queue (scripts/post_queue.py, docs/posting-runbook.md)
+  auto_queue: true                # clips that clear judge.min_score are queued for posting, approved
+  review_min_score: 6             # near misses (6 up to min_score) render into review_dir for you to rate
+  review_dir: review              # rate them: clipbot review --near-misses (a 👍 queues the clip)

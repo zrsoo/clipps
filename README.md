@@ -58,6 +58,7 @@ not a bot" (see Troubleshooting).
 | `clipbot eval [--vods eval/vods.txt] [--no-judge] [--out dir]` | Replays the eval set and scores recall@10 against YouTube's "most replayed" heatmap. Writes `report.md`, `metrics.json` and `contact_sheet.html` under `eval/runs/<ts>/`. |
 | `python -m clipbot.eval.tune eval/runs/<run>` | Offline detector tuner. It re-runs the trigger state machine over the saved z-series for about 7k weight/threshold configs and compares each to a chance baseline. |
 | `clipbot review [--dir eval/runs/<run>]` | Local review UI at http://127.0.0.1:8765. Plays each accepted clip with 👍/👎 and a note, writes `labels.jsonl`, and shows precision. |
+| `clipbot review --near-misses` | The same UI over `review/`: clips that scored just under the judge's bar (6). A 👍 queues the clip for posting, approved. Clips that clear the bar are queued automatically (see `docs/posting-runbook.md`). |
 | `clipbot render <clip.json \| <cid>.pending.json> [--judge] [--layout center_crop\|fill_blur]` | Re-renders a clip in place (for example to change the layout), or judges and then renders a deferred or over-budget candidate. |
 | `clipbot doctor [--update] [--quick]` | Environment checks. `--update` upgrades yt-dlp. |
 

@@ -119,6 +119,14 @@ class AsrCfg(BaseModel):
     min_word_prob: float = 0.25
 
 
+class QueueCfg(BaseModel):
+    """Hand-off to the post queue (src/clipbot/post_queue.py). Applies only to clips rendered into output_dir,
+    not to eval runs or `replay --out`."""
+    auto_queue: bool = True  # clips that clear judge.min_score are queued for posting, approved
+    review_min_score: int | None = 6  # near misses (this score up to judge.min_score) render into review_dir
+    review_dir: Path = Path("review")
+
+
 class RenderCfg(BaseModel):
     encoder: str = "auto"
     # auto: the judge picks per clip (center_crop when the subject fits a 9:16 middle crop, else fill_blur,
@@ -216,6 +224,7 @@ class Settings(BaseSettings):
     captions: CaptionsCfg = Field(default_factory=CaptionsCfg)
     beats: BeatsCfg = Field(default_factory=BeatsCfg)
     effects: EffectsCfg = Field(default_factory=EffectsCfg)
+    queue: QueueCfg = Field(default_factory=QueueCfg)
 
     _yaml_path: Path | None = None
 

@@ -44,7 +44,8 @@ class ClipRunner:
         self.replay = sess.mode == "replay"
         self.judge_on = sess.judge_enabled
         self.worker = None
-        self.totals = {"accepted": 0, "rejected": 0, "dropped": 0, "deferred": 0, "errors": 0, "cost_usd": 0.0}
+        self.totals = {"accepted": 0, "near_miss": 0, "rejected": 0, "dropped": 0, "deferred": 0, "errors": 0,
+                       "cost_usd": 0.0}
 
     async def start(self) -> None:
         if self.judge_on:
@@ -164,7 +165,7 @@ class ClipRunner:
         self.records.append(rec)
         self.sess.store.log_candidate(rec)
         key = status.split(":")[0]
-        if key in ("accepted", "rejected", "dropped", "deferred"):
+        if key in ("accepted", "near_miss", "rejected", "dropped", "deferred"):
             self.totals[key] += 1
         self.totals["cost_usd"] = round(self.totals["cost_usd"] + float(extra.get("cost_usd") or 0.0), 4)
         if status != "candidate" and not extra.get("console_logged"):

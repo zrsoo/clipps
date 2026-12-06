@@ -8,6 +8,7 @@ buffer/
 cache/
 logs/
 eval/runs/
+review/
 tests/.fixtures/
 _raw/
 # python

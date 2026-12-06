@@ -14,9 +14,11 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlparse
 
-from ..config import Settings
+if TYPE_CHECKING:  # stdlib-only at import: scripts/post_queue.py runs without the project's venv
+    from ..config import Settings
 
 
 def find_clips(root: Path) -> list[dict]:
@@ -116,7 +118,8 @@ load();
 </script></body></html>"""
 
 
-def make_handler(root: Path, labels_path: Path, lock: threading.Lock):
+def make_handler(root: Path, labels_path: Path, lock: threading.Lock, on_label=None):
+    """on_label(): called in a background thread after each saved label (the near-miss review syncs the post queue)."""
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):  # quiet
             pass
@@ -201,6 +204,8 @@ def make_handler(root: Path, labels_path: Path, lock: threading.Lock):
             with lock:
                 with open(labels_path, "a", encoding="utf-8") as f:
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            if on_label is not None:
+                threading.Thread(target=on_label, daemon=True).start()
             self._json(rec)
 
     return H
@@ -214,11 +219,27 @@ def default_dir(s: Settings) -> Path:
     return max(cands, key=lambda d: d.stat().st_mtime)
 
 
-def serve(s: Settings, d: Path | None = None, port: int = 8765, open_browser: bool = True) -> int:
+def serve(s: Settings, d: Path | None = None, port: int = 8765, open_browser: bool = True,
+          near_misses: bool = False) -> int:
+    on_label = None
+    if near_misses:  # the near-miss review: a 👍 queues the clip for posting, approved
+        from ..post_queue import sync_review
+
+        d = s.resolve(s.queue.review_dir)
+        d.mkdir(parents=True, exist_ok=True)
+        sync_lock = threading.Lock()
+
+        def on_label() -> None:
+            with sync_lock:
+                try:
+                    for line in sync_review(review_dir=d):
+                        print(f"  post queue: {line}")
+                except Exception as e:  # noqa: BLE001 — never take the review UI down
+                    print(f"  post queue sync failed: {e}  (run `python scripts/post_queue.py sync-review`)")
     root = (d or default_dir(s)).resolve()
     labels_path = root / "labels.jsonl"
     clips = find_clips(root)
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(root, labels_path, threading.Lock()))
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(root, labels_path, threading.Lock(), on_label))
     url = f"http://127.0.0.1:{port}/"
     print(f"review: {len(clips)} clips in {root}\n  {url}  (labels → {labels_path})  Ctrl+C to stop")
     if open_browser:

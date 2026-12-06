@@ -8,11 +8,15 @@ The user set this up and authorized it in chat on 2026-12-06: Claude uploads que
 
 ## Files
 
-- **Queue:** `buffer/post-queue.json`. Read and change it **only** through `python scripts/post_queue.py` (`list`, `next`, `record`, `submitted`, `hold`, `note`, `lock`, `heartbeat`, `unlock`). Run every command from the repo root, `C:\hustle\clipps`.
+- **Queue:** `buffer/post-queue.json`. Read and change it **only** through `python scripts/post_queue.py` (`list`, `sync-review`, `next`, `record`, `submitted`, `hold`, `note`, `lock`, `heartbeat`, `unlock`). Run every command from the repo root, `C:\hustle\clipps`.
 - **Batches:** `next` decides what to post. It claims one clip at a time and prints it as JSON, or prints `null` when this run's batch is done (the reason goes to stderr). The JSON's `post_now` lists the platforms to post this clip to now; post to **only** those. Other platforms left in `todo` have hit today's cap of `settings.daily_cap` (10) posts per platform and wait for a later day. Before 02:30 `next` stops once about half of today's posts are handed out; from 02:30 on it hands out the rest. A clip claimed earlier today and not finished comes back first. So a run just calls `next` until it prints `null`. If the first run is still going at 02:30 it simply carries on into the second half, and the 02:45 run finds the lock and stops.
 - **Upload copies:** `buffer/upload/<campaign>/<title>.mp4` (`buffer/upload/no-campaign/` for clips without one), all under 10 MB (the browser extension's upload limit). The `next` output gives the absolute path as `file_abs`.
 - **Run log:** append to `logs/posting-runs.md` (create it if missing) one line per clip: local time, item id and title, each platform's link and whether it was submitted, and any problem. End the run with one line saying how many clips it posted and why it stopped.
-- **Adding clips:** `python scripts/post_queue.py add <clip.mp4>... [--campaign <name>] [--platforms ...] [--approve]` makes the upload copy (2-pass x264 when the clip is over 9.5 MB) and queues the clip. Only the user approves clips (`approve <id>`); a run never approves anything.
+- **How clips get in.** Runs never approve anything; these do:
+  - **Clips that clear the bar** (judge score ≥ `judge.min_score`, 7) are queued and approved automatically when the pipeline renders them into `clips/`.
+  - **Near misses** (score 6, just under the bar) render into `review/<date>/<channel>/<video>/` instead and wait for the user. They rate them in `clipbot review --near-misses`: a 👍 queues the clip, approved; a later 👎 unapproves it if nothing was posted yet. `sync-review` applies the ratings again, in case the review UI's sync failed.
+  - **By hand:** `python scripts/post_queue.py add <clip.mp4>... [--campaign <name>] [--platforms ...] [--approve]`.
+  - Every way makes the upload copy (2-pass x264 when the clip is over 9.5 MB) and matches the campaign from the clip's channel and video (each campaign's `channels` and `video_ids` in the queue file). A clip that matches no campaign is posted without submitting.
 
 ## Guardrails
 
@@ -33,7 +37,7 @@ These override everything below.
 ## Run steps
 
 1. `python scripts/post_queue.py lock`. Stop if it's locked.
-2. `python scripts/post_queue.py next`. If the first call prints `null`, log the reason it gave, unlock and stop.
+2. `python scripts/post_queue.py sync-review`, then `python scripts/post_queue.py next`. If the first `next` prints `null`, log the reason it gave, unlock and stop.
 3. **Browser: this machine's Edge.** Load the Claude in Chrome tools in one ToolSearch call (`list_connected_browsers`, `select_browser`, `tabs_context_mcp`, `tabs_create_mcp`, `tabs_close_mcp`, `navigate`, `computer`, `find`, `read_page`, `javascript_tool`, `file_upload`, `browser_batch`). Other computers' browsers can be connected to the same account too (MEGATRON isn't always on), so pick this one:
    1. `list_connected_browsers`. Select deviceId `9e421c64-2272-471b-bed4-c66505463139` with `select_browser` (it was this machine's Edge on 2026-12-06).
    2. Verify it: open a new tab on `https://example.com` and run `({ua: navigator.userAgent, cores: navigator.hardwareConcurrency, gpu: (()=>{const g=document.createElement('canvas').getContext('webgl');return g.getParameter(g.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)})()})`. This machine gives `Edg/` in the user agent, 16 cores and an **NVIDIA GeForce RTX 5070 Ti**.
