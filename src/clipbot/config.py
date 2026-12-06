@@ -158,6 +158,24 @@ class BeatsCfg(BaseModel):
     img_center_y: int = 760  # overlay vertical center (hook banner is at ~250, captions at ~1380)
 
 
+class EffectsCfg(BaseModel):
+    """Zoom punches on beats and the judge's speed span (clip/fx.py)."""
+    zoom_enabled: bool = True
+    zoom_amount: float = 0.15  # punch peak: 1.15x
+    zoom_attack_s: float = 0.06  # time to reach the peak
+    zoom_decay_s: float = 0.18  # ease-back time constant
+    zoom_center_y: float = 0.42  # zoom anchor as a fraction of frame height (faces sit a bit above center)
+    speed_enabled: bool = True
+    slow_factor: float = 0.7  # slow_deep playback speed (tape-style: pitch drops with it)
+    fast_factor: float = 1.5  # chipmunk playback speed (pitch rises with it)
+    slow_zoom: float = 0.12  # slow zoom-in across a slow_deep span (0 = off)
+    min_span_s: float = 0.6
+    max_span_s: float = 4.0
+    snap_s: float = 0.4  # span edges snap to word boundaries within this distance
+    edge_margin_s: float = 0.3
+    max_clip_s: float = 59.0  # drop the speed span if the warped clip would exceed this (Shorts limit)
+
+
 class CaptionsCfg(BaseModel):
     font: str = "Montserrat-Black"  # file stem in assets/fonts
     size: int = 96
@@ -197,6 +215,7 @@ class Settings(BaseSettings):
     render: RenderCfg = Field(default_factory=RenderCfg)
     captions: CaptionsCfg = Field(default_factory=CaptionsCfg)
     beats: BeatsCfg = Field(default_factory=BeatsCfg)
+    effects: EffectsCfg = Field(default_factory=EffectsCfg)
 
     _yaml_path: Path | None = None
 

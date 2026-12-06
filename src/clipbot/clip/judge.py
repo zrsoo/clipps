@@ -32,6 +32,12 @@ class Beat(BaseModel):
     tag: BeatTag
 
 
+class SpeedFx(BaseModel):
+    start_s: float = Field(description="seconds relative to window start")
+    end_s: float
+    kind: Literal["slow_deep", "chipmunk"]
+
+
 class ClipDecision(BaseModel):
     clip_worthy: bool
     score: int = Field(description="0-10; 7+ means post it")
@@ -46,6 +52,8 @@ class ClipDecision(BaseModel):
     reason: str = Field(description="<= 300 chars")
     beats: list[Beat] = Field(default_factory=list,
                               description="0-5 meme beats inside [start_s, end_s], at least 1.5 s apart")
+    speed_fx: list[SpeedFx] = Field(default_factory=list,
+                                    description="0 or 1 span (a phrase, 0.8-3.5 s) played slowed+deep or sped-up")
 
 
 def decision_schema() -> dict:
@@ -55,7 +63,7 @@ def decision_schema() -> dict:
         d.pop("title", None)
         for p in d.get("properties", {}).values():
             p.pop("title", None)
-    sch["required"] = list(sch["properties"])  # beats has a default only so stored decisions without it still load
+    sch["required"] = list(sch["properties"])  # beats/speed_fx default only so older stored decisions still load
     return sch
 
 

@@ -44,8 +44,13 @@ The chat and loudness series tell you *when* the audience reacted; the transcrip
 - `reason` ≤ 300 characters: why it is or isn't clip-worthy, referencing what happens.
 - `beats`: the instants where the editor drops a meme sound effect (and sometimes a reaction image for half a second) as a punchline to what just happened. Only for a clip you'd post; otherwise leave it empty.
   - 2–4 beats for a typical clip, never more than 5. Each `t_s` is relative to the window start, inside `[start_s, end_s]`, at least 1.5 s from the previous beat, and not in the first or last 0.5 s of the clip.
-  - Place `t_s` on the exact instant the thing lands: the fall hits the ground, the line's last word, the scream starts, the reveal appears. Use the transcript word times and the loudness series to be precise. The sound's impact plays at that instant.
+  - Place `t_s` on the exact instant the thing lands: the fall hits the ground, the line's last word, the scream starts, the reveal appears. Use the transcript timing, the frames and the loudness series to be precise. The sound's impact plays at that instant.
   - Mark real reactions only: the payoff (`peak_s` almost always gets one), a strong setup line, a big reaction. Don't put beats over speech the viewer needs to hear unless it's the punchline itself.
+  - Every beat also gets a quick zoom punch on the picture, so beats are where the energy is.
   - `tag` is the reaction it punctuates: `shock` (jump scare, jaw-drop, "WHAT"), `laugh` (just funny), `fail` (mess-up, fall, loss), `hype` (win, flex, crowd goes crazy), `rage` (yelling, tilt), `cringe` (secondhand embarrassment, "bruh"), `awkward` (dead silence, confusion), `wholesome` (sweet moment), `generic` (a neutral impact: a hit, a slam, a cut).
+- `speed_fx`: at most one span the editor plays as a meme speed effect; leave it empty for most clips (use it in roughly one clip in three, only where it's clearly funny). Times are relative to the window start, inside the clip, covering one phrase or sentence (0.8–3.5 s), starting at that phrase's first word and ending at its last (the editor snaps the edges to exact word boundaries).
+  - `slow_deep`: slowed down with a deep, thick voice. For an outrageous claim, a ridiculous boast, confident nonsense, or a line so dumb it deserves to sink in ("bro really said that").
+  - `chipmunk`: sped up with a squeaky voice. For panicked rambling, someone talking too fast or whining, or making a rant sound ridiculous.
+  - Don't put it on the payoff the viewer needs to hear clearly the first time unless the line itself is the joke.
 
 Answer with exactly one JSON object matching the schema.

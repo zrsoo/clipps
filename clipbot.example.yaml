@@ -29,4 +29,5 @@ asr: {model: auto, device: auto}
 render: {encoder: auto, fps_max: 60, fg_zoom: 1.15, keep_rejected_raw: false}
 captions: {font: Montserrat-Black, size: 96, highlight: "#FFE600", max_words: 3, censor: false, censor_list: []}
 beats: {enabled: true, max_per_clip: 5, sfx_rms_db: -16, duck_db: -6, img_dur_s: 0.5}  # meme sounds/images, assets/beats/README.md
+effects: {zoom_enabled: true, zoom_amount: 0.15, speed_enabled: true, slow_factor: 0.7, fast_factor: 1.5}  # zoom punches, slowed/sped-up span
 workers: auto
