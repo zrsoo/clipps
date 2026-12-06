@@ -25,6 +25,32 @@ def overlapping(spans: list[tuple[float, float, str]], f0: float, f1: float, min
     return next((cid for a, b, cid in spans if min(b, f1) - max(a, f0) >= min_overlap), None)
 
 
+class SharedResources:
+    """Process-wide resources for concurrent live sessions (`clipbot watch`): one ASR pool (one Whisper
+    model in VRAM; GPU work serializes anyway) and one judge BudgetGuard, so max_calls_per_hour /
+    max_usd_per_day cap all streams together and a subscription rate limit pauses every session."""
+
+    def __init__(self, s):
+        self.s = s
+        self.budget = BudgetGuard(s.judge)  # live: wall clock
+        self._asr: AsrPool | None = None
+        self._lock = asyncio.Lock()
+
+    async def asr(self) -> AsrPool:
+        async with self._lock:
+            if self._asr is None:
+                model, device, ct = pick_asr(self.s.asr.model, self.s.asr.device, self.s.asr.compute_type)
+                self._asr = AsrPool(model, device, ct, self.s.n_workers)
+                event(log, f"shared ASR {self._asr.desc}, judge backend {self.s.judge.backend}, budget "
+                           f"{self.s.judge.max_calls_per_hour} calls/h across all streams", console=True)
+            return self._asr
+
+    def close(self) -> None:
+        if self._asr:
+            self._asr.close()
+            self._asr = None
+
+
 class ClipWorker:
     def __init__(self, sess):
         self.sess = sess
@@ -32,19 +58,24 @@ class ClipWorker:
         self.asr: AsrPool | None = None
         self.judge = make_judge(self.s.judge, sess.store.raw_dir / "_judge_tmp")
         clk = getattr(sess, "clock", None)  # replay: content clock; live: wall clock
-        self.budget = BudgetGuard(self.s.judge, clock=clk.now if clk else time.time)
+        self.shared: SharedResources | None = getattr(sess, "shared", None)
+        self.budget = (self.shared.budget if self.shared else
+                       BudgetGuard(self.s.judge, clock=clk.now if clk else time.time))
         self.recent_titles: list[str] = []
         self.accepted_spans: list[tuple[float, float, str]] = []  # (start_utc, end_utc, candidate_id)
         self.render_enabled = sess.render_enabled
 
     async def start(self) -> None:
+        if self.shared:
+            self.asr = await self.shared.asr()
+            return
         model, device, ct = pick_asr(self.s.asr.model, self.s.asr.device, self.s.asr.compute_type)
         self.asr = AsrPool(model, device, ct, self.s.n_workers)
         event(log, f"clip workers: {self.s.n_workers}, ASR {self.asr.desc}, judge backend {self.s.judge.backend}",
               console=True)
 
     async def close(self) -> None:
-        if self.asr:
+        if self.asr and not self.shared:  # the shared pool is closed by its owner
             self.asr.close()
 
     # ------------------------------------------------------------------ input

@@ -52,7 +52,7 @@ not a bot" (see Troubleshooting).
 
 | command | what it does |
 |---|---|
-| `clipbot watch` | Long-running live mode. Polls every configured channel's `/live` every `watch.poll_s` and runs one session per live stream. Ctrl+C stops it cleanly and writes `run.json`. |
+| `clipbot watch` | Long-running live mode. Polls every configured channel's `/live` every `watch.poll_s` and runs one session per live stream; several channels live at once run concurrently in one process. Ctrl+C stops it cleanly and writes `run.json`. |
 | `clipbot watch --video <id/url> [--no-judge] [--minutes N]` | One live session on a given live stream. Useful for testing on any busy stream. |
 | `clipbot replay <vod-url/id/file> [--start HH:MM:SS --end ...] [--speed max\|1] [--no-judge] [--no-render] [--features-png f.png]` | Runs the full pipeline on a past stream. The VOD and its chat replay are downloaded to `cache/` once. Nothing is released before its timestamp (no lookahead). |
 | `clipbot eval [--vods eval/vods.txt] [--no-judge] [--out dir]` | Replays the eval set and scores recall@10 against YouTube's "most replayed" heatmap. Writes `report.md`, `metrics.json` and `contact_sheet.html` under `eval/runs/<ts>/`. |
@@ -71,6 +71,10 @@ Clips go to `<output_dir>/<YYYY-MM-DD>/<channel>/<video_id>/` (default `./clips`
 - `candidates.jsonl`: every candidate and what happened to it.
 - `run.json`: config hash, tool versions, encoder, lag history, totals, ingest stats, RSS history.
 
+Concurrent live sessions share one ASR model (one copy in GPU memory) and one judge budget, so the caps
+and a subscription rate-limit pause cover all streams together. Each stream costs about 2.3 GB/h of
+download at 1080p60, a 0.3–0.4 GB ring buffer and ~200 MB of RAM (measured).
+
 Raw windows of accepted and deferred clips are kept under `<output_dir>/_raw/<video_id>/` so they can be re-rendered.
 
 ## Config
@@ -87,7 +91,7 @@ environment variables (for example `CLIPBOT_JUDGE__MIN_SCORE=6`) > `clipbot.yaml
 | `judge.backend` | `claude_code` | or `api` |
 | `judge.min_score` | 7 | accept iff `clip_worthy && score >= min_score && !duplicate` |
 | `judge.min_len_s` / `max_len_s` | 10 / 20 | max can go up to 59 |
-| `judge.max_calls_per_hour` | 40 | counted per hour of stream (content time in replay) |
+| `judge.max_calls_per_hour` | 40 | live: one cap across all concurrent streams (wall clock); replay: per hour of stream (content time) |
 | `render.encoder` | `auto` | or `libx264`, `h264_nvenc`, … |
 | `captions.*` | Montserrat Black 96 px, highlight `#FFE600`, max 3 words | `censor: true` masks `censor_list` words |
 | `ingest.cookies_file` | `secrets/cookies.txt` | only used if the file exists |

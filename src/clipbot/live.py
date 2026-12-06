@@ -5,6 +5,10 @@ one LiveSession: LiveHlsSource → RingBuffer + audio RMS, LiveChatSource → ch
 ticker → Detector → ClipRunner (worker pool). A session ends on EXT-X-ENDLIST / not-live, or after
 watch.session_end_grace_s of failed reconnects; the watcher then resumes polling.
 
+Several channels live at once run concurrently in one process (one LiveSession task per live video).
+They share one ASR pool and one judge budget (clip.worker.SharedResources);
+everything else (buffer, detection, clip workers, output dir, run.json) is per session.
+
 Clock: content time = the newest buffered segment's PDT + duration. Detection ticks once per content
 second up to that head; chat (server-receive UTC) is shifted onto content time by the lag calibrator.
 
@@ -92,8 +96,9 @@ class _FaultyHls(LiveHlsSource):
 
 class LiveSession:
     def __init__(self, s: Settings, video_id: str, channel: str, title: str, judge: bool = True,
-                 max_s: float | None = None):
+                 max_s: float | None = None, shared=None):
         self.s = s
+        self.shared = shared
         self.judge = judge
         self.max_s = max_s
         self.video_id = video_id
@@ -117,6 +122,7 @@ class LiveSession:
                              buffer_dir=self.buffer_dir, out_root=s.resolve(s.output_dir),
                              session_start_utc=time.time() - 10, judge=self.judge, render=self.judge)
         sess.rss_history = self.rss_history  # type: ignore[attr-defined]
+        sess.shared = self.shared  # type: ignore[attr-defined]
         from .detect.session import attach_detection
 
         det = attach_detection(sess, replay=False, ingest_latency_s=5.0)
@@ -214,11 +220,25 @@ class LiveSession:
                 "rss_median_mb": round(statistics.median(rss), 1) if rss else None}
 
 
+async def _run_guarded(sess: LiveSession) -> None:
+    """One session; a crash is logged and does not take the other sessions down."""
+    try:
+        await sess.run()
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        log.exception("session %s crashed", sess.video_id)
+        event(log, f"session {sess.video_id} crashed: {type(e).__name__}: {e}", console=True, level=logging.ERROR)
+
+
 class Watcher:
     def __init__(self, s: Settings):
+        from .clip.worker import SharedResources
+
         self.s = s
         self.sessions: dict[str, asyncio.Task] = {}
         self.stop = asyncio.Event()
+        self.shared = SharedResources(s)
 
     async def poll_channel(self, handle: str) -> None:
         s = self.s
@@ -242,18 +262,11 @@ class Watcher:
                 if t is None or t.done():
                     title = info.get("title") or info.get("fulltitle") or ""
                     event(log, f"{handle} is LIVE: {vid} \"{title}\"", console=True)
-                    sess = LiveSession(s, vid, handle, title)
-                    self.sessions[vid] = asyncio.create_task(self._run_session(sess), name=f"session-{vid}")
+                    sess = LiveSession(s, vid, handle, title, shared=self.shared)
+                    self.sessions[vid] = asyncio.create_task(_run_guarded(sess), name=f"session-{vid}")
+                    n = sum(1 for x in self.sessions.values() if not x.done())
+                    event(log, f"live sessions running: {n}", console=True)
             await _wait(self.stop, s.watch.poll_s)
-
-    async def _run_session(self, sess: LiveSession) -> None:
-        try:
-            await sess.run()
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:  # noqa: BLE001
-            log.exception("session %s crashed", sess.video_id)
-            event(log, f"session {sess.video_id} crashed: {type(e).__name__}: {e}", console=True, level=logging.ERROR)
 
     async def run(self) -> None:
         chans = self.s.channels
@@ -271,6 +284,7 @@ class Watcher:
             for t in live:
                 t.cancel()
             await asyncio.gather(*pollers, *live, return_exceptions=True)
+            self.shared.close()
 
 
 async def _wait(stop: asyncio.Event, s: float) -> None:
