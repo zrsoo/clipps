@@ -42,5 +42,10 @@ The chat and loudness series tell you *when* the audience reacted; the transcrip
 - `layout`: `center_crop` when the subject is centered and the main action fits a 9:16 crop of the middle of the frame (typical facecam-fullscreen IRL, centered gameplay action); otherwise `fill_blur` (wide gameplay, important UI/overlays at the edges, multiple people spread across the frame).
 - `category`: one of funny, hype, rage, fail, skill, shocking, wholesome, other.
 - `reason` ≤ 300 characters: why it is or isn't clip-worthy, referencing what happens.
+- `beats`: the instants where the editor drops a meme sound effect (and sometimes a reaction image for half a second) as a punchline to what just happened. Only for a clip you'd post; otherwise leave it empty.
+  - 2–4 beats for a typical clip, never more than 5. Each `t_s` is relative to the window start, inside `[start_s, end_s]`, at least 1.5 s from the previous beat, and not in the first or last 0.5 s of the clip.
+  - Place `t_s` on the exact instant the thing lands: the fall hits the ground, the line's last word, the scream starts, the reveal appears. Use the transcript word times and the loudness series to be precise. The sound's impact plays at that instant.
+  - Mark real reactions only: the payoff (`peak_s` almost always gets one), a strong setup line, a big reaction. Don't put beats over speech the viewer needs to hear unless it's the punchline itself.
+  - `tag` is the reaction it punctuates: `shock` (jump scare, jaw-drop, "WHAT"), `laugh` (just funny), `fail` (mess-up, fall, loss), `hype` (win, flex, crowd goes crazy), `rage` (yelling, tilt), `cringe` (secondhand embarrassment, "bruh"), `awkward` (dead silence, confusion), `wholesome` (sweet moment), `generic` (a neutral impact: a hit, a slam, a cut).
 
 Answer with exactly one JSON object matching the schema.

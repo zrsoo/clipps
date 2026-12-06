@@ -72,7 +72,8 @@ def fetch_meta(vid: str, cache: Path, cookies: Path | None = None, proxy: str | 
 
 
 def fetch_video(vid: str, cache: Path, max_height: int = 1080, cookies: Path | None = None,
-                proxy: str | None = None) -> Path:
+                proxy: str | None = None, url: str | None = None) -> Path:
+    """Download the VOD once to cache/<vid>.mp4. `url` overrides the YouTube watch URL (Twitch VODs)."""
     import yt_dlp
 
     out = video_path(cache, vid)
@@ -88,7 +89,7 @@ def fetch_video(vid: str, cache: Path, max_height: int = 1080, cookies: Path | N
                     retries=20, fragment_retries=50, continuedl=True)
     t = time.time()
     with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.download([f"https://www.youtube.com/watch?v={vid}"])
+        ydl.download([url or f"https://www.youtube.com/watch?v={vid}"])
     dl = cache / f"{vid}.dl.mp4"
     if not dl.exists():
         cands = sorted(cache.glob(f"{vid}.dl.*"))

@@ -1,13 +1,14 @@
 """Live mode (SPEC §4.1–4.4): `clipbot watch`.
 
 Watcher polls each channel every watch.poll_s: YouTube `@handle`s via /live (yt-dlp, no Data API quota),
-Kick `kick:<slug>` entries via the Kick channel API. A live stream gets one LiveSession:
-LiveHlsSource / KickHlsSource → RingBuffer + audio RMS, LiveChatSource / KickChatSource → chat features,
+Kick `kick:<slug>` entries via the Kick channel API, Twitch `twitch:<login>` entries via Twitch's GraphQL API.
+A live stream gets one LiveSession: LiveHlsSource / KickHlsSource / TwitchHlsSource → RingBuffer + audio RMS,
+LiveChatSource / KickChatSource / TwitchChatSource → chat features,
 content-time ticker → Detector → ClipRunner (worker pool). A session ends on EXT-X-ENDLIST / not-live, or after
 watch.session_end_grace_s of failed reconnects; the watcher then resumes polling.
 
-Several channels live at once (YouTube and Kick mixed) run concurrently in one process (one LiveSession
-task per live stream; Kick sessions are keyed by channel, so a Kick stream restart can't double up).
+Several channels live at once (YouTube, Kick and Twitch mixed) run concurrently in one process (one LiveSession
+task per live stream; Kick and Twitch sessions are keyed by channel, so a stream restart can't double up).
 They share one ASR pool and one judge budget (clip.worker.SharedResources);
 everything else (buffer, detection, clip workers, output dir, run.json) is per session.
 
@@ -35,7 +36,9 @@ from .config import Settings
 from .ingest.chat import LiveChatSource
 from .ingest.hls import LiveHlsSource
 from .ingest.kick_hls import KickHlsSource
+from .ingest.twitch_hls import TwitchHlsSource
 from .kick import KickLive, channel_live as kick_channel_live, kick_slug
+from .twitch import TwitchLive, channel_live as twitch_channel_live, twitch_login
 from .ingest.ringbuffer import Segment
 from .logs import event
 from .pipeline import StreamSession
@@ -44,7 +47,7 @@ from .youtube import BotCheckError, channel_live_video, ydl_opts
 log = logging.getLogger(__name__)
 STATUS_EVERY_S = 300.0
 RSS_EVERY_S = 60.0
-KICK_RESTART_AFTER_S = 300.0
+KICK_RESTART_AFTER_S = 300.0  # also used for Twitch: its API can report a stream live briefly after it ended
 
 
 def _rss_mb() -> float:
@@ -107,6 +110,10 @@ class _FaultyKickHls(_FaultMixin, KickHlsSource):
     pass
 
 
+class _FaultyTwitchHls(_FaultMixin, TwitchHlsSource):
+    pass
+
+
 def _kick_link(live: KickLive, uuid_box: list):
     """Sidecar `stream_url_at_t` for a Kick session: the VOD at the clip's offset once its uuid is known,
     else the channel page."""
@@ -121,12 +128,29 @@ def _kick_link(live: KickLive, uuid_box: list):
     return link
 
 
+def _twitch_link(live: TwitchLive):
+    """Sidecar `stream_url_at_t` for a Twitch session: the archive VOD at the clip's offset (VOD offset 0 =
+    its recordedAt), else the channel page when the channel doesn't save VODs."""
+    from .twitch import vod_url
+
+    def link(rec: dict) -> str:
+        t = None
+        base = live.vod_start_utc or live.start_utc
+        if base and rec.get("final_start_utc"):
+            t = max(0, int(rec["final_start_utc"] - base))
+        return vod_url(live.vod_id, t, live.login)
+
+    return link
+
+
 class LiveSession:
     def __init__(self, s: Settings, video_id: str, channel: str, title: str, judge: bool = True,
-                 max_s: float | None = None, shared=None, kick: KickLive | None = None):
+                 max_s: float | None = None, shared=None, kick: KickLive | None = None,
+                 twitch: TwitchLive | None = None):
         self.s = s
         self.kick = kick
-        self.label = f"kick:{kick.slug}" if kick else channel
+        self.twitch = twitch
+        self.label = f"kick:{kick.slug}" if kick else f"twitch:{twitch.login}" if twitch else channel
         self.shared = shared
         self.judge = judge
         self.max_s = max_s
@@ -145,9 +169,11 @@ class LiveSession:
             shutil.rmtree(self.buffer_dir, ignore_errors=True)  # stale segments from a crashed session
         hls_kw = dict(proxy=s.ingest.proxy, max_height=s.ingest.max_height, give_up_s=s.watch.session_end_grace_s,
                       backoff=(s.ingest.backoff_min_s, s.ingest.backoff_max_s))
-        kl = self.kick
+        kl, tl = self.kick, self.twitch
         if kl:
             hls = _FaultyKickHls(kl.slug, kl.livestream_id, self.buffer_dir, **hls_kw)
+        elif tl:
+            hls = _FaultyTwitchHls(tl.login, tl.stream_id, self.buffer_dir, **hls_kw)
         else:
             hls = _FaultyHls(self.video_id, self.buffer_dir, cookies=ck, **hls_kw)
         # content time trails wall time by the ingest latency (~5–20s); start the warmup clock there
@@ -160,6 +186,9 @@ class LiveSession:
         if kl:
             sess.platform = "kick"  # type: ignore[attr-defined]
             sess.stream_link = _kick_link(kl, uuid_box)  # type: ignore[attr-defined]
+        elif tl:
+            sess.platform = "twitch"  # type: ignore[attr-defined]
+            sess.stream_link = _twitch_link(tl)  # type: ignore[attr-defined]
         from .detect.session import attach_detection
 
         det = attach_detection(sess, replay=False, ingest_latency_s=5.0)
@@ -169,6 +198,10 @@ class LiveSession:
 
             chat = KickChatSource(kl.slug, kl.channel_id, kl.chatroom_id, s.ingest.proxy,
                                   s.ingest.backoff_min_s, s.ingest.backoff_max_s)
+        elif tl:
+            from .ingest.chat_twitch import TwitchChatSource
+
+            chat = TwitchChatSource(tl.login, s.ingest.proxy, s.ingest.backoff_min_s, s.ingest.backoff_max_s)
         else:
             chat = LiveChatSource(self.video_id, ck, s.ingest.proxy, s.ingest.backoff_min_s, s.ingest.backoff_max_s)
         stats: dict = {"started_wall": time.time()}
@@ -273,6 +306,9 @@ class LiveSession:
                          **({"backfilled": chat.backfilled} if hasattr(chat, "backfilled") else {})},
                 **({"platform": "kick", "kick": {"slug": self.kick.slug, "livestream_id": self.kick.livestream_id,
                                                 "channel_id": self.kick.channel_id}} if self.kick else {}),
+                **({"platform": "twitch", "twitch": {"login": self.twitch.login, "stream_id": self.twitch.stream_id,
+                                                    "vod_id": self.twitch.vod_id,
+                                                    "ad_breaks": getattr(hls, "ad_breaks", 0)}} if self.twitch else {}),
                 **det.summary(), "accepted": runner.totals["accepted"],
                 "latency_from_peak_s": lat, "latency_p50_s": _pct(lat, 0.5), "latency_p95_s": _pct(lat, 0.95),
                 "rss_max_mb": max(rss) if rss else None,
@@ -299,11 +335,15 @@ class Watcher:
         self.stop = asyncio.Event()
         self.shared = SharedResources(s)
         self._kick_ids: dict[str, int] = {}  # kick:<slug> → livestream id of its current/last session
+        self._twitch_ids: dict[str, str] = {}  # twitch:<login> → stream id of its current/last session
 
     async def poll_channel(self, handle: str) -> None:
         slug = kick_slug(handle)
         if slug:
             return await self.poll_kick(slug)
+        login = twitch_login(handle)
+        if login:
+            return await self.poll_twitch(login)
         return await self.poll_youtube(handle)
 
     def _start(self, key: str, sess: "LiveSession") -> None:
@@ -337,6 +377,31 @@ class Watcher:
                     self._kick_ids[key] = live.livestream_id
                     ended = None
                     self._start(key, LiveSession(s, live.video_id, slug, live.title, shared=self.shared, kick=live))
+            await _wait(self.stop, s.watch.poll_s)
+
+    async def poll_twitch(self, login: str) -> None:
+        """Twitch GQL poll, keyed by channel like poll_kick (one session per channel at a time)."""
+        s = self.s
+        loop = asyncio.get_running_loop()
+        key = f"twitch:{login}"
+        ended: tuple[str, float] | None = None  # (stream id, wall) of the last session that ended
+        while not self.stop.is_set():
+            t = self.sessions.get(key)
+            if t is not None and t.done() and ended is None:
+                ended = (self._twitch_ids[key], time.time())
+            if t is None or t.done():
+                try:
+                    live = await loop.run_in_executor(None, twitch_channel_live, login, s.ingest.proxy)
+                except Exception as e:  # noqa: BLE001
+                    event(log, f"{key}: live check failed: {type(e).__name__}: {str(e)[:200]}", level=logging.WARNING)
+                    live = None
+                if live and ended and live.stream_id == ended[0] and time.time() - ended[1] < KICK_RESTART_AFTER_S:
+                    live = None
+                if live:
+                    event(log, f"{key} is LIVE: {live.video_id} \"{live.title}\" ({live.viewers} viewers)", console=True)
+                    self._twitch_ids[key] = live.stream_id
+                    ended = None
+                    self._start(key, LiveSession(s, live.video_id, login, live.title, shared=self.shared, twitch=live))
             await _wait(self.stop, s.watch.poll_s)
 
     async def poll_youtube(self, handle: str) -> None:
@@ -392,11 +457,18 @@ async def _wait(stop: asyncio.Event, s: float) -> None:
 
 def run_watch(s: Settings, video: str | None = None, judge: bool = True, minutes: float | None = None) -> int:
     """Watch the configured channels; with `video`, run a single session on that live video id/URL
-    (YouTube) or Kick channel URL / `kick:<slug>`."""
+    (YouTube), Kick channel URL / `kick:<slug>`, or Twitch channel URL / `twitch:<login>`."""
     max_s = minutes * 60 if minutes else None
     try:
         slug = kick_slug(video) if video else None
-        if slug:
+        login = twitch_login(video) if video and not slug else None
+        if login:
+            tw = twitch_channel_live(login, s.ingest.proxy)
+            if tw is None:
+                event(log, f"twitch:{login} is not live right now", console=True, level=logging.ERROR)
+                return 1
+            asyncio.run(LiveSession(s, tw.video_id, login, tw.title, judge=judge, max_s=max_s, twitch=tw).run())
+        elif slug:
             live = kick_channel_live(slug, s.ingest.proxy)
             if live is None:
                 event(log, f"kick:{slug} is not live right now", console=True, level=logging.ERROR)

@@ -88,9 +88,14 @@ def _resolve_source(s: Settings, source: str, chat_path: Path | None):
             events = load_chat_cache(chat_path, 0.0)
         return dict(video_id=key, channel="local", channel_handle="@local", title=p.stem, start_utc=0.0,
                     video=p, key=key, chat_events=events, heatmap=[], duration=None)
+    from .twitch import twitch_vod_id
+
+    tv = twitch_vod_id(source)
+    if tv:
+        return _resolve_twitch_vod(s, tv, chat_path)
     vid = parse_video_id(source)
     if not vid:
-        raise SystemExit(f"not a file or YouTube video: {source}")
+        raise SystemExit(f"not a file, YouTube video or Twitch VOD: {source}")
     ck = s.ingest.cookies_file
     meta = fetch_meta(vid, cache, ck, s.ingest.proxy)
     video = fetch_video(vid, cache, s.ingest.max_height, ck, s.ingest.proxy)
@@ -105,6 +110,27 @@ def _resolve_source(s: Settings, source: str, chat_path: Path | None):
     return dict(video_id=vid, channel=meta.channel, channel_handle=meta.channel_handle, title=meta.title,
                 start_utc=meta.start_utc, video=video, key=vid, chat_events=events, heatmap=meta.heatmap,
                 duration=meta.duration)
+
+
+def _resolve_twitch_vod(s: Settings, vod_id: str, chat_path: Path | None):
+    from .ingest import twitch_vod
+    from .twitch import vod_key
+
+    cache = s.resolve(s.cache_dir)
+    key = vod_key(vod_id)
+    meta = twitch_vod.fetch_meta(vod_id, cache, s.ingest.proxy)
+    video = twitch_vod.fetch_vod_video(vod_id, cache, s.ingest.max_height, s.ingest.proxy)
+    cp = chat_path or chat_cache_path(cache, key)
+    if not cp.exists():
+        try:
+            cp = twitch_vod.download_chat_replay(vod_id, cache, meta.duration, s.ingest.proxy)
+        except Exception as e:  # noqa: BLE001
+            log.warning("twitch chat replay unavailable for v%s: %s (audio-only)", vod_id, e)
+            cp = None
+    events = load_chat_cache(cp, meta.start_utc) if cp else []
+    return dict(video_id=key, channel=meta.channel, channel_handle=meta.channel_handle, title=meta.title,
+                start_utc=meta.start_utc, video=video, key=key, chat_events=events, heatmap=[],
+                duration=meta.duration, platform="twitch")
 
 
 async def drive_replay(sess: StreamSession, src: ReplayFileSource, chat: ReplayChatSource, rms: tuple[int, np.ndarray],

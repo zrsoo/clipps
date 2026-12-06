@@ -19,11 +19,17 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from ..config import PROMPTS_DIR, JudgeCfg
+from .beats import BeatTag
 
 log = logging.getLogger(__name__)
 
 Category = Literal["funny", "hype", "rage", "fail", "skill", "shocking", "wholesome", "other"]
 Layout = Literal["center_crop", "fill_blur"]
+
+
+class Beat(BaseModel):
+    t_s: float = Field(description="seconds relative to window start: the instant the reaction lands")
+    tag: BeatTag
 
 
 class ClipDecision(BaseModel):
@@ -38,14 +44,18 @@ class ClipDecision(BaseModel):
     layout: Layout
     duplicate_of_recent: bool
     reason: str = Field(description="<= 300 chars")
+    beats: list[Beat] = Field(default_factory=list,
+                              description="0-5 meme beats inside [start_s, end_s], at least 1.5 s apart")
 
 
 def decision_schema() -> dict:
     sch = ClipDecision.model_json_schema()
-    sch["additionalProperties"] = False
-    sch.pop("title", None)
-    for p in sch["properties"].values():
-        p.pop("title", None)
+    for d in [sch, *sch.get("$defs", {}).values()]:
+        d["additionalProperties"] = False
+        d.pop("title", None)
+        for p in d.get("properties", {}).values():
+            p.pop("title", None)
+    sch["required"] = list(sch["properties"])  # beats has a default only so stored decisions without it still load
     return sch
 
 

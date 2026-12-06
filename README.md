@@ -1,6 +1,6 @@
 ﻿# clipbot
 
-clipbot watches YouTube and Kick live streams and cuts vertical Shorts automatically. Ingest follows the HLS
+clipbot watches YouTube, Kick and Twitch live streams and cuts vertical Shorts automatically. Ingest follows the HLS
 stream and the live chat. Detection finds spikes in chat activity, reaction words and loudness. Each
 candidate window is then sent to Claude together with the transcript, sampled frames and the chat. If
 Claude accepts it, the clip is rendered at 1080×1920 with animated captions, a hook banner and
@@ -52,9 +52,9 @@ not a bot" (see Troubleshooting).
 
 | command | what it does |
 |---|---|
-| `clipbot watch` | Long-running live mode. Polls every configured channel every `watch.poll_s` (YouTube `@handle`: its `/live` page; Kick `kick:<slug>`: the Kick channel API) and runs one session per live stream; several channels live at once, YouTube and Kick mixed, run concurrently in one process. Ctrl+C stops it cleanly and writes `run.json`. |
-| `clipbot watch --video <id/url> [--no-judge] [--minutes N]` | One live session on a given live stream: a YouTube video id/URL, or a Kick channel URL (`https://kick.com/<slug>`, or `kick:<slug>`). Useful for testing on any busy stream. |
-| `clipbot replay <vod-url/id/file> [--start HH:MM:SS --end ...] [--speed max\|1] [--no-judge] [--no-render] [--features-png f.png]` | Runs the full pipeline on a past stream. The VOD and its chat replay are downloaded to `cache/` once. Nothing is released before its timestamp (no lookahead). |
+| `clipbot watch` | Long-running live mode. Polls every configured channel every `watch.poll_s` (YouTube `@handle`: its `/live` page; Kick `kick:<slug>`: the Kick channel API; Twitch `twitch:<login>`: Twitch's GraphQL API) and runs one session per live stream; several channels live at once, platforms mixed, run concurrently in one process. Ctrl+C stops it cleanly and writes `run.json`. |
+| `clipbot watch --video <id/url> [--no-judge] [--minutes N]` | One live session on a given live stream: a YouTube video id/URL, a Kick channel URL (`https://kick.com/<slug>`, or `kick:<slug>`), or a Twitch channel URL (`https://www.twitch.tv/<login>`, or `twitch:<login>`). Useful for testing on any busy stream. |
+| `clipbot replay <vod-url/id/file> [--start HH:MM:SS --end ...] [--speed max\|1] [--no-judge] [--no-render] [--features-png f.png]` | Runs the full pipeline on a past stream: a YouTube VOD, a Twitch VOD (`https://www.twitch.tv/videos/<id>` or `twitch:v<id>`), or a local file. The VOD and its chat replay are downloaded to `cache/` once. Nothing is released before its timestamp (no lookahead). Kick VODs are not supported yet. |
 | `clipbot eval [--vods eval/vods.txt] [--no-judge] [--out dir]` | Replays the eval set and scores recall@10 against YouTube's "most replayed" heatmap. Writes `report.md`, `metrics.json` and `contact_sheet.html` under `eval/runs/<ts>/`. |
 | `python -m clipbot.eval.tune eval/runs/<run>` | Offline detector tuner. It re-runs the trigger state machine over the saved z-series for about 7k weight/threshold configs and compares each to a chance baseline. |
 | `clipbot review [--dir eval/runs/<run>]` | Local review UI at http://127.0.0.1:8765. Plays each accepted clip with 👍/👎 and a note, writes `labels.jsonl`, and shows precision. |
@@ -64,10 +64,11 @@ not a bot" (see Troubleshooting).
 ### Output
 
 Clips go to `<output_dir>/<YYYY-MM-DD>/<channel>/<video_id>/` (default `./clips`). For Kick, `<channel>` is
-the slug and `<video_id>` is `kick-<livestream id>`:
+the slug and `<video_id>` is `kick-<livestream id>`; for Twitch, the login and `twitch-<stream id>` (live) or
+`twitch-v<vod id>` (replay):
 
 - `HHMMSS_<title-slug>.mp4`: 1080×1920 H.264 + AAC 48 kHz at −14 LUFS, 10–20 s.
-- `.json` sidecar: candidate, judge decision, transcript words, latency, render info, and a source link at the timestamp (`stream_url_at_t`; for Kick the stream's VOD at `?t=<offset>` once Kick lists it, else the channel page).
+- `.json` sidecar: candidate, judge decision, transcript words, latency, render info, and a source link at the timestamp (`stream_url_at_t`; for Kick the stream's VOD at `?t=<offset>` once Kick lists it, for Twitch the archive VOD at `?t=1h2m3s`, else the channel page).
 - `.jpg`: thumbnail at the peak.
 - `candidates.jsonl`: every candidate and what happened to it.
 - `run.json`: config hash, tool versions, encoder, lag history, totals, ingest stats, RSS history.
@@ -85,7 +86,7 @@ environment variables (for example `CLIPBOT_JUDGE__MIN_SCORE=6`) > `clipbot.yaml
 
 | key | default | notes |
 |---|---|---|
-| `channels` | `["@IShowSpeed", "@adinross"]` | channels polled by `watch`: YouTube `@handle`s and Kick `kick:<slug>` (a `https://kick.com/<slug>` URL is accepted too), e.g. `["@IShowSpeed", "@RampageJackson", "kick:xqc", "kick:adinross"]` |
+| `channels` | `["@IShowSpeed", "@adinross"]` | channels polled by `watch`: YouTube `@handle`s, Kick `kick:<slug>` and Twitch `twitch:<login>` (`https://kick.com/<slug>` / `https://www.twitch.tv/<login>` URLs are accepted too), e.g. `["@IShowSpeed", "kick:xqc", "twitch:lacy"]` |
 | `detect.weights` | n_authors .10, react .40, loud .45, sc_usd .05 | tuned on the eval set (see `eval/history.md`) |
 | `detect.trigger_hi` / `trigger_lo` / `onset_level` / `cooldown_s` | 1.0 / 0.5 / 0.5 / 30 | composite robust-z thresholds |
 | `detect.max_candidates_per_hour` | 40 | above this, the threshold rises temporarily |
@@ -114,6 +115,31 @@ Kick needs no login, cookies or browser: plain HTTP with a browser User-Agent.
   from the chat history endpoint fill the hole, deduplicated by message id.
 - **Not used:** yt-dlp's Kick extractor, which needs `curl_cffi` impersonation.
 
+### Twitch
+
+Twitch needs no login, cookies or developer app either: Twitch's web GraphQL endpoint with the web player's
+public Client-ID (the route yt-dlp and streamlink use), plus anonymous IRC chat.
+
+- **Live check:** `users(logins) { stream { id title createdAt archiveVideo { id recordedAt } } }`. The archive
+  VOD id is known from the start, so sidecar links point at the VOD at the clip's offset.
+- **Video:** a playback access token (~20 min; the variant playlist outlives it) → usher master playlist → the
+  best H.264 rendition <= `ingest.max_height` (1080p60 at ~8 Mbps; anonymous viewers are capped at 1080p).
+  Segments are MPEG-TS or fragmented MP4 depending on the channel; each one is stream-copied to MPEG-TS
+  with a PDT-based timestamp offset.
+- **Ads:** anonymous viewers get a ~30 s stitched pre-roll at the start of a session (and after any
+  re-resolve) and mid-rolls whenever the streamer runs ads. Ad segments (EXTINF `Amazon|…`) are skipped, so
+  **the stream content they replace is lost**: the buffer records it as a gap, `run.json` reports
+  `hls.skipped_s` and `twitch.ad_breaks`, and a clip whose window overlaps an ad is dropped by the coverage
+  check like any other gap.
+- **Chat:** anonymous IRC over websocket (`justinfan<digits>`). Messages carry server timestamps; bits count
+  toward `sc_usd` at $0.01 each, subs/gifted subs at ~$5/$10/$25 by tier. There is no guest history
+  endpoint, so messages during a reconnect are lost.
+- **Replay:** `clipbot replay https://www.twitch.tv/videos/<id>`. The video comes via yt-dlp. Chat replay is
+  paged by offset (cursor paging needs a browser integrity token), 2 workers, about 3 min per 5–6 h of a
+  busy stream. Twitch quietly returns empty pages when throttled; those are retried with backoff. VOD chat
+  is ~97–99% complete compared with live chat. Twitch deletes VODs after 7 days (60 for partners), and
+  sub-only VODs need a login (not supported).
+
 ## Troubleshooting
 
 - **"Sign in to confirm you're not a bot".**
@@ -122,6 +148,7 @@ Kick needs no login, cookies or browser: plain HTTP with a browser User-Agent.
   3. If YouTube still blocks you, install the PO-token provider plugin for yt-dlp (`bgutil-ytdlp-pot-provider`, see the yt-dlp wiki "PO Token Guide"), or set `ingest.proxy`.
 
   Running from a cloud or datacenter IP triggers this check far more often than a home connection.
+- **Twitch channel not picked up.** Check it with `clipbot watch --video twitch:<login> --no-judge --minutes 1`, or `clipbot doctor` (live state, rendition, VOD id). If Twitch changes its web Client-ID or starts requiring integrity tokens for playback, update yt-dlp first and see `twitch.py`.
 - **Kick channel not picked up.** Check the slug with `clipbot watch --video https://kick.com/<slug> --no-judge --minutes 1`. A 403 from `kick.com/api` means Cloudflare is blocking this IP; set `ingest.proxy`. If Kick changes its realtime API, chat goes quiet (`chat OFF` in the status line) and detection falls back to audio only.
 - **yt-dlp errors after a YouTube change.** Run `clipbot doctor --update` (upgrades yt-dlp), then bump the pin in `pyproject.toml` so `uv sync` keeps the new version. Live chat and chat replay use clipbot's own innertube client (`ingest/chat_innertube.py`); chat-downloader is only a fallback.
 - **No ffmpeg / wrong ffmpeg.** clipbot looks on `PATH` first, then in the WinGet links and packages folders. It needs the `subtitles` (libass), `loudnorm` and `ebur128` filters; `doctor` names any that are missing.

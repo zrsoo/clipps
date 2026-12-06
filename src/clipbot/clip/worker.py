@@ -19,6 +19,16 @@ from .judge import (BudgetGuard, JudgeError, JudgeInput, RateLimited, Refused, m
 log = logging.getLogger(__name__)
 
 
+def platform_of(video_id) -> str:
+    """Source platform from a session/cache key: kick-<id>, twitch-<stream id> / twitch-v<vod id>, else YouTube."""
+    v = str(video_id)
+    if v.startswith("kick-"):
+        return "kick"
+    if v.startswith("twitch-"):
+        return "twitch"
+    return "youtube"
+
+
 def overlapping(spans: list[tuple[float, float, str]], f0: float, f1: float, min_overlap: float) -> str | None:
     """id of an accepted span sharing >= min_overlap seconds with [f0, f1], else None. Back-to-back clips
     (continuations) and short overlaps are kept."""
@@ -206,15 +216,21 @@ class ClipWorker:
         c, sess = job.cand, self.sess
         vid = sess.video_id
         t_link = int(rec["vod_t"]) if rec.get("vod_t") is not None else None
-        link_fn = getattr(sess, "stream_link", None)  # set by non-YouTube live sessions (Kick)
+        link_fn = getattr(sess, "stream_link", None)  # set by non-YouTube live sessions (Kick, Twitch)
+        platform = platform_of(vid)
         if callable(link_fn):
             url = link_fn(rec)
-        elif str(vid).startswith("kick-"):  # Kick clip re-rendered later: no live session to ask
+        elif platform == "kick":  # Kick clip re-rendered later: no live session to ask
             url = f"https://kick.com/{str(sess.channel).lstrip('@')}"
+        elif platform == "twitch":
+            from ..twitch import channel_url, twitch_vod_id, vod_url
+
+            tv = twitch_vod_id(str(vid))  # replay of a VOD (twitch-v<id>) → VOD at t; live re-render → channel
+            url = vod_url(tv, t_link) if tv else channel_url(str(sess.channel).lstrip("@"))
         else:
             url = f"https://youtu.be/{vid}?t={t_link}" if t_link is not None else f"https://youtu.be/{vid}"
         side = {
-            "candidate_id": c.id, "video_id": vid, "platform": "kick" if str(vid).startswith("kick-") else "youtube",
+            "candidate_id": c.id, "video_id": vid, "platform": platform,
             "stream_url_at_t": url,
             "onset_utc": c.onset_utc, "peak_utc": c.peak_utc, "window": [c.window_start_utc, c.window_end_utc],
             "final_start_utc": rec["final_start_utc"], "final_end_utc": rec["final_end_utc"],

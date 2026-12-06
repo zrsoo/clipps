@@ -21,3 +21,7 @@ build/
 # os
 .DS_Store
 Thumbs.db
+# beat assets: keep folders, README and manifest; ignore the media itself
+assets/beats/*/sfx/*
+assets/beats/*/img/*
+!assets/beats/**/.gitkeep

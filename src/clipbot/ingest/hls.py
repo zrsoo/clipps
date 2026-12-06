@@ -90,6 +90,8 @@ class HlsStats:
     resolves: int = 0
     playlist_errors: int = 0
     segment_errors: int = 0
+    skipped_segments: int = 0  # deliberately not stored (e.g. Twitch stitched ads)
+    skipped_s: float = 0.0
     gaps: list[dict] = field(default_factory=list)  # {after_seq, missing_s, at_utc}
     latencies: deque = field(default_factory=lambda: deque(maxlen=300))
 
@@ -101,6 +103,7 @@ class HlsStats:
         p95 = lat[int(0.95 * (len(lat) - 1))] if lat else None
         return {"segments": self.segments, "mb": round(self.bytes / 1e6, 1), "resolves": self.resolves,
                 "playlist_errors": self.playlist_errors, "segment_errors": self.segment_errors,
+                "skipped_segments": self.skipped_segments, "skipped_s": round(self.skipped_s, 1),
                 "gaps": self.gaps[-50:], "n_gaps": len(self.gaps), "ingest_latency_p50_s": self.latency_p50(),
                 "ingest_latency_p95_s": round(p95, 2) if p95 is not None else None}
 
@@ -260,6 +263,11 @@ class LiveHlsSource:
                            f"({miss:.1f}s) after seq {self.last_seq}", console=True, level=logging.WARNING)
             if amap is not None and seq not in amap:
                 break  # audio playlist not there yet: next poll
+            if self._skip_segment(sg):  # not content (ad): consumed without a network gap; the ring buffer
+                self.stats.skipped_segments += 1  # sees the PDT jump to the next stored segment
+                self.stats.skipped_s += dur
+                self.last_seq = seq
+                continue
             data = await self._download(client, sg.absolute_uri)
             adata = await self._download(client, amap[seq].absolute_uri) if amap is not None and data else None
             if data is None or (amap is not None and adata is None):
@@ -269,7 +277,9 @@ class LiveHlsSource:
                 self.ts_base = pdt_utc
             path = self.dir / f"{seq}.ts"
             if adata is None:
-                path.write_bytes(data)
+                if not await self._store(client, sg, data, pdt_utc, path):
+                    self.stats.segment_errors += 1
+                    continue
             else:
                 ok = await asyncio.get_running_loop().run_in_executor(
                     None, _mux, self.dir, seq, data, adata, pdt_utc - self.ts_base, path)
@@ -292,6 +302,15 @@ class LiveHlsSource:
                 await res
             n += 1
         return n
+
+    def _skip_segment(self, sg) -> bool:
+        """True for playlist segments that are not stream content (subclasses: ads)."""
+        return False
+
+    async def _store(self, client: httpx.AsyncClient, sg, data: bytes, pdt_utc: float, path: Path) -> bool:
+        """Write one muxed MPEG-TS segment to path (subclasses may convert other containers first)."""
+        path.write_bytes(data)
+        return True
 
     async def _download(self, client: httpx.AsyncClient, url: str):
         for attempt in range(3):

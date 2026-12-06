@@ -1,4 +1,4 @@
-"""clipbot CLI: watch | replay | eval | review | render | doctor."""
+"""clipbot CLI: watch | replay | eval | review | render | beats | doctor."""
 from __future__ import annotations
 
 import argparse
@@ -20,7 +20,7 @@ def _hms(s: str | None) -> float | None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="clipbot", description="Live YouTube / Kick stream → vertical Shorts")
+    p = argparse.ArgumentParser(prog="clipbot", description="Live YouTube / Kick / Twitch stream → vertical Shorts")
     p.add_argument("--config", type=Path, default=None, help="clipbot.yaml (default ./clipbot.yaml if present)")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -30,13 +30,13 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--quick", action="store_true", help="skip network, model load and judge ping")
     d.add_argument("--json", type=Path, default=None, help="also write results as JSON")
 
-    w = sub.add_parser("watch", help="long-running live mode (all configured YouTube @handles and kick:<slug> channels)")
-    w.add_argument("--video", default=None, help="run one live session on this live stream instead: YouTube video id/URL, or a Kick channel URL (https://kick.com/<slug>) / kick:<slug>")
+    w = sub.add_parser("watch", help="long-running live mode (all configured YouTube @handles, kick:<slug> and twitch:<login> channels)")
+    w.add_argument("--video", default=None, help="run one live session on this live stream instead: YouTube video id/URL, a Kick channel URL (https://kick.com/<slug>) / kick:<slug>, or a Twitch channel URL (https://www.twitch.tv/<login>) / twitch:<login>")
     w.add_argument("--no-judge", action="store_true", help="--video only: detect candidates, no judge/render")
     w.add_argument("--minutes", type=float, default=None, help="--video only: stop the session after N minutes")
 
     r = sub.add_parser("replay", help="run the pipeline on a past stream VOD + chat replay")
-    r.add_argument("source", help="VOD URL, video id, or local file")
+    r.add_argument("source", help="YouTube VOD URL / video id, Twitch VOD URL (https://www.twitch.tv/videos/<id>) / twitch:v<id>, or local file")
     r.add_argument("--speed", default="max", help="max | 1 (real time) | any float multiplier")
     r.add_argument("--start", default=None, help="HH:MM:SS offset into the VOD")
     r.add_argument("--end", default=None, help="HH:MM:SS offset into the VOD")
@@ -62,6 +62,13 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("candidate", type=Path, help="candidate .json (sidecar or deferred candidate record)")
     rd.add_argument("--judge", action="store_true", help="run the judge first (deferred/rejected:budget candidates)")
     rd.add_argument("--layout", choices=["center_crop", "fill_blur"], default=None)
+
+    b = sub.add_parser("beats", help="meme sound/image library: measure trim points, preview sounds")
+    bsub = b.add_subparsers(dest="beats_cmd", required=True)
+    ba = bsub.add_parser("analyze", help="add new asset files to manifest.yaml and measure sounds' in/out/hit")
+    ba.add_argument("--force", action="store_true", help="re-measure every sound, overwriting manifest values")
+    bp = bsub.add_parser("preview", help="write one WAV per tag with every sound trimmed as the renderer plays it")
+    bp.add_argument("--out", type=Path, default=Path("cache/beats_preview"))
     return p
 
 
@@ -122,6 +129,39 @@ def main(argv: list[str] | None = None) -> int:
 
         return rerender(s, args.candidate, judge=args.judge, layout=args.layout)
 
+    if args.cmd == "beats":
+        return _beats(s, args)
+
+    return 2
+
+
+def _beats(s, args) -> int:
+    from .clip import beats
+
+    root = s.resolve(s.beats.dir)
+    if not root.is_dir():
+        print(f"no beats folder at {root}")
+        return 1
+    if args.beats_cmd == "analyze":
+        r = beats.analyze_library(root, force=args.force)
+        lib = beats.load_library(root)
+        for tag in beats.TAGS:
+            snd = lib.sfx.get(tag, [])
+            print(f"{tag:10s} {len(snd):2d} sounds, {len(lib.img.get(tag, [])):2d} images")
+            for x in snd:
+                mark = "*" if x.rel in r["analyzed"] else " "
+                print(f"   {mark} {x.path.name:48s} in {x.in_s:5.2f}  hit {x.hit_s:5.2f}  out {x.out_s:5.2f}"
+                      f"  ({x.out_s - x.in_s:4.2f}s)")
+        print()
+        print(f"{len(r['analyzed'])} sound(s) measured (*), {len(r['added'])} file(s) added to {root / 'manifest.yaml'}")
+        for m in r["missing"]:
+            print(f"  in manifest but not on disk: {m}")
+        return 0
+    if args.beats_cmd == "preview":
+        out = s.resolve(args.out)
+        for p in beats.preview(root, out):
+            print(p)
+        return 0
     return 2
 
 

@@ -114,9 +114,14 @@ def check_ytdlp(s: Settings, update: bool) -> list[Check]:
 def check_youtube(s: Settings) -> list[Check]:
     from .youtube import BotCheckError, channel_live_video, ydl_opts
 
+    from .kick import kick_slug
+    from .twitch import twitch_login
+
     out = []
     opts = ydl_opts(s.ingest.cookies_file, s.ingest.proxy)
     for ch in s.channels:
+        if kick_slug(ch) or twitch_login(ch):  # checked by check_kick / check_twitch
+            continue
         t = time.time()
         try:
             live = channel_live_video(ch, opts)
@@ -126,6 +131,56 @@ def check_youtube(s: Settings) -> list[Check]:
             out.append(Check(f"youtube {ch}", FAIL, "bot-check: export cookies to secrets/cookies.txt (Netscape)"))
         except Exception as e:
             out.append(Check(f"youtube {ch}", WARN, f"{type(e).__name__}: {str(e)[:200]}"))
+    return out
+
+
+def check_kick(s: Settings) -> list[Check]:
+    from .kick import channel_live, kick_slug
+
+    out = []
+    for ch in s.channels:
+        slug = kick_slug(ch)
+        if not slug:
+            continue
+        t = time.time()
+        try:
+            live = channel_live(slug, s.ingest.proxy)
+            st = f"LIVE {live.video_id} ({live.viewers} viewers)" if live else "not live"
+            out.append(Check(f"kick {slug}", OK, f"{st} ({time.time() - t:.1f}s)"))
+        except Exception as e:  # noqa: BLE001
+            out.append(Check(f"kick {slug}", WARN, f"{type(e).__name__}: {str(e)[:200]}"))
+    return out
+
+
+def check_twitch(s: Settings) -> list[Check]:
+    """Live check per twitch:<login>; for a live channel also the playback token + master playlist."""
+    from . import twitch
+
+    out = []
+    for ch in s.channels:
+        login = twitch.twitch_login(ch)
+        if not login:
+            continue
+        t = time.time()
+        try:
+            live = twitch.channel_live(login, s.ingest.proxy)
+            if live is None:
+                out.append(Check(f"twitch {login}", OK, f"not live ({time.time() - t:.1f}s)"))
+                continue
+            import httpx
+            import m3u8
+
+            from .ingest.hls import pick_variant, variant_desc
+
+            url = twitch.playback_url(login, s.ingest.proxy)
+            r = httpx.get(url, headers={"User-Agent": twitch.UA}, timeout=20, proxy=s.ingest.proxy)
+            r.raise_for_status()
+            v = pick_variant(m3u8.loads(r.text, uri=url), s.ingest.max_height)
+            vod = f", VOD {live.vod_id}" if live.vod_id else ", no VOD archive"
+            out.append(Check(f"twitch {login}", OK, f"LIVE {live.video_id} ({live.viewers} viewers), "
+                                                   f"{variant_desc(v) if v else '?'}{vod} ({time.time() - t:.1f}s)"))
+        except Exception as e:  # noqa: BLE001
+            out.append(Check(f"twitch {login}", WARN, f"{type(e).__name__}: {str(e)[:200]}"))
     return out
 
 
@@ -235,6 +290,8 @@ def run_doctor(s: Settings, update: bool = False, quick: bool = False) -> tuple[
     checks += check_ytdlp(s, update)
     if not quick:
         checks += check_youtube(s)
+        checks += check_kick(s)
+        checks += check_twitch(s)
     checks += check_asr(s, load_model=not quick)
     checks += check_claude(s, ping=not quick)
     checks.append(check_disk(s))

@@ -140,6 +140,24 @@ class RenderCfg(BaseModel):
     loudnorm_lra: float = 11.0
 
 
+class BeatsCfg(BaseModel):
+    """Meme sound effects / overlay images on the reaction beats the judge marks (assets/beats/README.md)."""
+    enabled: bool = True
+    dir: Path = ASSETS_DIR / "beats"
+    max_per_clip: int = 5
+    min_gap_s: float = 1.5  # beats closer than this to the previous one are dropped
+    edge_margin_s: float = 0.3  # no beats in the first/last this many seconds of the clip
+    max_sfx_s: float = 4.0  # safety cap on one sound's play time (it's also cut where the next one starts)
+    cut_fade_s: float = 0.12  # fade when a sound is cut short
+    sfx_rms_db: float = -16.0  # every sound is levelled to this loudness (dBFS RMS of its trimmed part)
+    sfx_gain_db: float = 0.0  # then this extra gain on top
+    duck_db: float = -6.0  # stream audio level change while a sound plays
+    limiter_db: float = -1.0  # final peak limit after mixing
+    img_dur_s: float = 0.5  # overlay image on-screen time from the beat
+    img_width_frac: float = 0.55  # overlay width as a fraction of the 1080 px frame
+    img_center_y: int = 760  # overlay vertical center (hook banner is at ~250, captions at ~1380)
+
+
 class CaptionsCfg(BaseModel):
     font: str = "Montserrat-Black"  # file stem in assets/fonts
     size: int = 96
@@ -178,23 +196,31 @@ class Settings(BaseSettings):
     asr: AsrCfg = Field(default_factory=AsrCfg)
     render: RenderCfg = Field(default_factory=RenderCfg)
     captions: CaptionsCfg = Field(default_factory=CaptionsCfg)
+    beats: BeatsCfg = Field(default_factory=BeatsCfg)
 
     _yaml_path: Path | None = None
 
     @field_validator("channels")
     @classmethod
     def _channels(cls, v: list[str]) -> list[str]:
-        """YouTube `@handle`s pass through; Kick entries (`kick:<slug>` or a kick.com URL) become `kick:<slug>`."""
+        """YouTube `@handle`s pass through; Kick entries (`kick:<slug>` or a kick.com URL) become `kick:<slug>`,
+        Twitch entries (`twitch:<login>` or a twitch.tv channel URL) become `twitch:<login>`."""
         from .kick import kick_slug
+        from .twitch import twitch_login
 
         out = []
         for c in v:
             c = str(c).strip()
             slug = kick_slug(c)
+            login = twitch_login(c)
             if slug:
                 c = f"kick:{slug}"
             elif c.lower().startswith("kick:") or "kick.com/" in c.lower():
                 raise ValueError(f"bad Kick channel {c!r}: use kick:<slug> or https://kick.com/<slug>")
+            elif login:
+                c = f"twitch:{login}"
+            elif c.lower().startswith("twitch:") or "twitch.tv/" in c.lower():
+                raise ValueError(f"bad Twitch channel {c!r}: use twitch:<login> or https://www.twitch.tv/<login>")
             if c and c not in out:
                 out.append(c)
         return out

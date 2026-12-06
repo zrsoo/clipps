@@ -162,7 +162,7 @@ async def _run(s: Settings, d: dict, base: Path | None, judge: bool, layout: str
     else:
         j = dict(d["judge"])
         fin = Finalized(**j["final"])
-        dec = ClipDecision(**{k: j[k] for k in ClipDecision.model_fields})
+        dec = ClipDecision(**{k: j[k] for k in ClipDecision.model_fields if k in j})
         if layout:
             dec = dec.model_copy(update={"layout": layout})
         t = time.time()

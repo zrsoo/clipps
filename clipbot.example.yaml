@@ -1,5 +1,5 @@
 # Copy to clipbot.yaml and edit. Env overrides: CLIPBOT_<SECTION>__<KEY>=value
-channels: ["@IShowSpeed", "@adinross"]   # YouTube @handles and/or Kick kick:<slug>, e.g. "kick:xqc"
+channels: ["@IShowSpeed", "@adinross"]   # YouTube @handles, Kick kick:<slug> and/or Twitch twitch:<login>, e.g. "kick:xqc", "twitch:lacy"
 output_dir: ./clips
 watch: {poll_s: 45}
 buffer: {dir: ./buffer, retain_s: 600, segment_s: 2}
@@ -28,4 +28,5 @@ judge:
 asr: {model: auto, device: auto}
 render: {encoder: auto, fps_max: 60, fg_zoom: 1.15, keep_rejected_raw: false}
 captions: {font: Montserrat-Black, size: 96, highlight: "#FFE600", max_words: 3, censor: false, censor_list: []}
+beats: {enabled: true, max_per_clip: 5, sfx_rms_db: -16, duck_db: -6, img_dur_s: 0.5}  # meme sounds/images, assets/beats/README.md
 workers: auto

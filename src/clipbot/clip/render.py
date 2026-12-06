@@ -1,5 +1,6 @@
 """Render (SPEC §7): 1080x1920 H.264, layout (center_crop | fill_blur), burned ASS captions + hook,
-two-pass loudnorm to -14 LUFS, 0.15s audio fades, thumbnail at peak, atomic writes."""
+two-pass loudnorm to -14 LUFS, 0.15s audio fades, meme beats (sound effects + overlay images, beats.py),
+thumbnail at peak, atomic writes."""
 from __future__ import annotations
 
 import json
@@ -12,6 +13,7 @@ from pathlib import Path
 from .. import media
 from ..config import FONTS_DIR, Settings
 from ..store import atomic_write_bytes
+from . import beats
 from .captions import W, H, build_ass, font_info
 
 log = logging.getLogger(__name__)
@@ -52,6 +54,18 @@ def video_filter(layout: str, si: dict, s: Settings) -> tuple[str, int]:
              f"[bg][fg]overlay=x=0:y={top},setsar=1{fps}[base]")
         cap_y = min(H - 160, top + fh + s.captions.fill_blur_gap_px)
     return g, cap_y
+
+
+def plan_clip_beats(s: Settings, seed: str, dec, start_s: float, dur: float) -> list[beats.Placed]:
+    """The judge's beats (window time) placed on this clip with assets from the library; [] when beats are
+    off, the judge marked none, or the library is empty."""
+    marks = getattr(dec, "beats", None) or []
+    if not (s.beats.enabled and marks):
+        return []
+    lib = beats.load_library(s.resolve(s.beats.dir))
+    if not lib:
+        return []
+    return beats.place_beats([(b.t_s - start_s, b.tag) for b in marks], dur, lib, s.beats, seed)
 
 
 def measure_loudness(path: Path, ss: float, dur: float, s: Settings) -> dict:
@@ -109,6 +123,8 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
         a2 = transcribe_file(str(raw), ss, dur)
         words = [w for sg in a2["segments"] for w in sg["words"]]
         cap_source = "rerun_asr"
+    placed = plan_clip_beats(s, c.id, dec, fin.start_s, dur)
+    extra_inputs, sfx_idx, img_idx = beats.ffmpeg_inputs(placed, 1)
     ass, cap_stats = build_ass(words, dur, s.captions, cap_y, dec.hook_text, s.asr.min_word_prob)
     base = base_path or sess.store.clip_base(c.peak_utc, dec.title)
     out_mp4, out_json, out_jpg = base.with_suffix(".mp4"), base.with_suffix(".json"), base.with_suffix(".jpg")
@@ -129,13 +145,20 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
             af = (f"[0:a]loudnorm=I={r.loudnorm_i}:TP={r.loudnorm_tp}:LRA={r.loudnorm_lra}"
                   f":measured_I={ln['input_i']}:measured_TP={ln['input_tp']}:measured_LRA={ln['input_lra']}"
                   f":measured_thresh={ln['input_thresh']}:offset={ln['target_offset']}:linear=true,"
-                  f"aresample=48000,afade=t=in:st=0:d={fade},afade=t=out:st={max(0.0, dur - fade):.3f}:d={fade}[a]")
-        fg = graph + ";[base]subtitles=captions.ass:fontsdir=fonts[v]" + (";" + af if af else "")
+                  f"aresample=48000,afade=t=in:st=0:d={fade},afade=t=out:st={max(0.0, dur - fade):.3f}:d={fade}[a0]")
+        elif sfx_idx:  # silent source: the sound effects still play
+            af = f"aevalsrc=0:s=48000:c=stereo:d={dur:.3f}[a0]"
+        if af:
+            mix = beats.audio_mix(placed, sfx_idx, "a0", "a", s.beats)
+            af += ";" + mix if mix else ";[a0]anull[a]"
+        ov = beats.video_overlays(placed, img_idx, "base", "basefx", s.beats, W)
+        fg = (graph + (";" + ov if ov else "") + f";[{'basefx' if ov else 'base'}]subtitles=captions.ass:fontsdir=fonts[v]"
+              + (";" + af if af else ""))
         tmp_out = tmpdir / "out.mp4"
         # input-side seek: filter time (captions, fades) starts at 0 = clip start; with re-encoding ffmpeg
         # decodes from the previous keyframe and drops frames before ss, so the cut stays frame-accurate
         cmd = [media.ffmpeg(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-               "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(raw), "-filter_complex", fg, "-map", "[v]"]
+               "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(raw), *extra_inputs, "-filter_complex", fg, "-map", "[v]"]
         if af:
             cmd += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
         cmd += enc.args(r.crf, r.x264_preset, r.hw_bitrate, r.hw_maxrate, r.hw_bufsize)
@@ -167,6 +190,7 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
     render = {"layout": layout, "encoder": enc.name, "lufs": lufs_out, "lufs_in": lufs_in,
               "width": int(v["width"]), "height": int(v["height"]), "duration": float(pr["format"]["duration"]),
               "src": f"{si['w']}x{si['h']}@{si['fps']:.2f}", "caption_y": cap_y, "captions": cap_stats,
-              "caption_source": cap_source, "trim_error_bound_ms": round(frame_err_ms, 1)}
+              "caption_source": cap_source, "trim_error_bound_ms": round(frame_err_ms, 1),
+              "beats": [p.to_json() for p in placed]}
     return {"clip_path": str(out_mp4), "sidecar_path": str(out_json), "thumb_path": str(out_jpg), "render": render,
             "final_words": words}
