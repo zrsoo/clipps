@@ -6,7 +6,7 @@ Before picking a batch, check this file and `python scripts/post_queue.py list`.
 
 ## Batch 1: queued 2026-12-06 for the night of Dec 7 (slot C, 01:45 and 02:45)
 
-Ten clips: YouTube, TikTok and X each get all ten. Instagram gets only #14, because the 9 Emiru Reels still waiting (#1–#9) leave one Instagram slot under the cap of 10 a day.
+Ten clips: YouTube, TikTok and X each get all ten. Instagram gets only #14. Queued under a cap of 10 a day; on 2026-12-06 the cap dropped to 3 per platform, so the batch spreads over about four nights (3 Speed clips a night on YouTube/TikTok/X; Instagram works through Emiru #1–#9 first, so #14's Reel comes about four nights later).
 
 | Queue # | Platforms | Clip |
 |---|---|---|

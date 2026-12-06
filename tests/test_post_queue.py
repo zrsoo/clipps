@@ -15,7 +15,7 @@ CAMPAIGNS = {
 @pytest.fixture
 def root(tmp_path):
     (tmp_path / "buffer").mkdir()
-    (tmp_path / "buffer" / "post-queue.json").write_text(json.dumps({"campaigns": CAMPAIGNS, "items": []}),
+    (tmp_path / "buffer" / "post-queue.json").write_text(json.dumps({"campaigns": CAMPAIGNS, "items": [], "settings": {"daily_cap": 10}}),
                                                          encoding="utf-8")
     return tmp_path
 

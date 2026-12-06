@@ -32,7 +32,7 @@ a campaign clip queued late takes today's slots and a no-campaign clip waits for
 (queue order inside each group). A clip claimed earlier today and only partly posted still comes first.
 
 Batches: each night has two posting rounds. Each platform gets at most `daily_cap` posts per
-calendar day (settings.daily_cap in the queue file, default 10, counted per platform). `next` claims
+calendar day (settings.daily_cap in the queue file, default 3, counted per platform). `next` claims
 a clip together with `post_now`: the platforms from its todo that still have room today; platforms
 without room stay in todo for a later day. Before settings.round2_from (default 02:30) `next` stops
 once half of today's posts (rounded up) are claimed, so the work splits across the two rounds; from
@@ -62,7 +62,7 @@ MAX_BYTES = 9_500_000  # Claude in Chrome's file_upload takes at most 10 MB
 TARGET_BYTES = 9_200_000
 AUDIO_KBPS = 128
 LOCK_MINUTES = 30  # a run lock without a heartbeat for this long is stale
-DEFAULT_SETTINGS = {"daily_cap": 10, "round2_from": "02:30"}
+DEFAULT_SETTINGS = {"daily_cap": 3, "round2_from": "02:30"}  # 3 while the accounts are new (2026-12-06)
 REVIEW_DIR = "review"
 
 
