@@ -50,6 +50,8 @@ from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from . import media  # finds ffmpeg/ffprobe off PATH too (winget installs, the ffmpeg_path setting)
+
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = ["youtube", "tiktok", "instagram", "x"]  # posting order inside a slot
 MAX_BYTES = 9_500_000  # Claude in Chrome's file_upload takes at most 10 MB
@@ -123,7 +125,7 @@ def item(q: dict, id_: int) -> dict:
 
 def duration(path: Path) -> float:
     out = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+        [media.ffprobe(), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
         capture_output=True, text=True, check=True,
     ).stdout
     return float(out.strip())
@@ -139,7 +141,7 @@ def upload_copy(src: Path, dst: Path) -> None:
     with tempfile.TemporaryDirectory() as td:
         log = str(Path(td) / "x264")
         tmp = Path(td) / "out.mp4"
-        common = ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-c:v", "libx264", "-preset", "slow",
+        common = [media.ffmpeg(), "-y", "-v", "error", "-i", str(src), "-c:v", "libx264", "-preset", "slow",
                   "-b:v", f"{v_kbps}k", "-pix_fmt", "yuv420p", "-passlogfile", log]
         subprocess.run(common + ["-pass", "1", "-an", "-f", "mp4", os.devnull], check=True)
         subprocess.run(common + ["-pass", "2", "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k",

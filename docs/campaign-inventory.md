@@ -7,7 +7,7 @@ All four are run by **Reach** (reachclipping.com). Shared rules: a clip pays onl
 | Campaign | Content Rewards ID | Pay | Budget left (Dec 6) | Clippers | Status here |
 |---|---|---|---|---|---|
 | Emiru | `71fd4b6c-f7d6-457f-a18d-843e3f8cc620` | $2 / 1k views, max $500 | $7,403 of $7,500 | 2 | Joined. Clipped: 15 clips, posted to YT/TikTok/X; Instagram in the queue |
-| Nogla | `ae573d30-b451-4d3b-ac9b-2cd3f72edd11` | $2 / 1k views, max $500 | $4,240 of $5,000 | 3 | Joined. **Not clipped yet** |
+| Nogla | `ae573d30-b451-4d3b-ac9b-2cd3f72edd11` | $2 / 1k views, max $500 | $4,240 of $5,000 | 3 | Joined. Clipped Dec 6: **no usable clips** (see below) |
 | Pilat | `5f22a72a-9598-4d10-897e-e16ebc97ff0e` | $1 / 1k views, max $300 | $1,724 of $2,500 | 15 | Joined. Not clipped yet |
 | Expedia x IShowSpeed | `afeca1a0-f44c-46ad-8194-09d62b56589e` | $1 / 1k views, max $500 | $7,191 of $8,000 | 28 | Joined. Not clipped (low value, see below) |
 
@@ -22,7 +22,7 @@ Submit page for each: `https://contentrewards.com/c/campaigns/<ID>`.
 
 Same Fortnite session from both sides, so moments repeat. Captions: `#fortnitecreative #uefn` and Emiru's or ExtraEmily's name. Rules: reachclipping.com/Emiru.
 
-## Nogla: about 9h of footage, two sessions (next)
+## Nogla: about 9h of footage, two sessions (done, nothing usable)
 
 | VOD | Date | Length | Allowed window |
 |---|---|---|---|
@@ -30,6 +30,8 @@ Same Fortnite session from both sides, so moments repeat. Captions: `#fortnitecr
 | Pastaroniravioli, [v2928896805](https://www.twitch.tv/videos/2928896805) | Nov 14 | 2:25:44 | 0:14:58 – 2:25:44 (2h11m) |
 | Emerome, [v2932512087](https://www.twitch.tv/videos/2932512087) | Nov 18 | 2:38:00 | 0:15:19 – 2:19:09 (2h04m) |
 | MooMooClover, [v2932480450](https://www.twitch.tv/videos/2932480450) | Nov 18 | 2:59:16 | 0:50:50 – 2:54:03 (2h03m) |
+
+**Result (Dec 6, bad-omen):** all four windows replayed. 62 candidates, every one rejected by the judge (best 5/10; chat was thin, 530–1,050 messages per window). A second pass rendered every candidate into `review/` and the user agreed they were all bad. Not worth re-running.
 
 Each clip must show a pair playing together as the main focus: Nogla with Pastaroniravioli, or Emerome with MooMooClover. Captions: `#fortnitecreative #uefn` and the creators' names. Rules: reachclipping.com/Nogla. These are the oldest VODs: Twitch deletes past broadcasts after about 60 days at most, so clip them first.
 
