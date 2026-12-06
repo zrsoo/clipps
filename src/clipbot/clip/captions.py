@@ -113,6 +113,18 @@ def wrap_hook(text: str, width: int = 20, max_lines: int = 2) -> str:
     return "\\N".join(ass_escape(x) for x in lines)
 
 
+HOOK_BOX_PAD = 18  # the Hook style's box outline: padding around the text
+
+
+def hook_box_bottom(hook_text: str | None, cfg: CaptionsCfg) -> int | None:
+    """Lowest pixel row of the hook banner (centred on hook_y, lines x hook_size tall plus the box padding;
+    within 2 px of libass's render), or None without a hook."""
+    if not hook_text:
+        return None
+    n = wrap_hook(hook_text, cfg.hook_wrap_chars).count("\\N") + 1
+    return round(cfg.hook_y + (n * cfg.hook_size + 2 * HOOK_BOX_PAD) / 2)
+
+
 def build_ass(words: list[dict], duration: float, cfg: CaptionsCfg, caption_y: int, hook_text: str | None,
               min_prob: float = 0.25) -> tuple[str, dict]:
     word_fam, _ = font_info(cfg.font)
@@ -131,7 +143,7 @@ YCbCr Matrix: TV.709
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Word,{word_fam},{cfg.size},{white},{white},&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,{outline},{shadow},5,{cfg.side_margin_px},{cfg.side_margin_px},0,1
-Style: Hook,{hook_fam},{cfg.hook_size},&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,18,0,5,{cfg.side_margin_px},{cfg.side_margin_px},0,1
+Style: Hook,{hook_fam},{cfg.hook_size},&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,{HOOK_BOX_PAD},0,5,{cfg.side_margin_px},{cfg.side_margin_px},0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

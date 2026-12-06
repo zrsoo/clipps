@@ -85,6 +85,7 @@ def test_replay_slice_end_to_end(tmp_path, monkeypatch):
         d = float(pr["format"]["duration"])
         assert s.judge.min_len_s - 0.1 <= d <= s.judge.max_len_s + 0.1, d
         assert Path(r["sidecar_path"]).exists() and Path(r["thumb_path"]).exists()
+        assert r["render"]["watermark"] == "on"  # the fixture's channel is in no campaign
     # `clipbot render <sidecar> --layout center_crop` re-renders in place (same file names)
     from clipbot.rerender import rerender
 

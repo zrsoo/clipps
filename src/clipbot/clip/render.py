@@ -14,7 +14,7 @@ from .. import media
 from ..config import FONTS_DIR, Settings
 from ..store import atomic_write_bytes
 from . import beats, fx
-from .captions import W, H, build_ass, font_info
+from .captions import W, H, build_ass, font_info, hook_box_bottom
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +89,48 @@ def integrated_lufs(path: Path) -> float | None:
     err = cp.stderr.decode("utf-8", "replace")
     m = re.findall(r"I:\s+(-?[\d.]+) LUFS", err)
     return float(m[-1]) if m else None
+
+
+def watermark_for(s: Settings, base: Path) -> tuple[Path | None, str]:
+    """The watermark image for the clip stored at `base` (<root>/<date>/<channel>/<video_id>/<title>), and why.
+    Clips that match a campaign in the post queue get none (Reach bans logos) unless watermark_campaign_clips."""
+    r = s.render
+    if not r.watermark:
+        return None, "off"
+    wm = s.resolve(r.watermark)
+    if not wm.exists():
+        log.warning("watermark %s missing (python scripts/make_watermark.py); rendering without it", wm)
+        return None, "missing"
+    if r.watermark_campaign_clips:
+        return wm, "on"
+    from ..post_queue import Paths, campaign_for, clip_origin, load
+
+    try:
+        camp = campaign_for(load(Paths()), *clip_origin(base.with_name(base.name + ".mp4")))
+    except Exception as e:  # noqa: BLE001 — unknown campaign: leave it off rather than risk a logo strike
+        log.warning("watermark skipped: could not read the post queue's campaigns (%s)", e)
+        return None, "skipped: post queue unreadable"
+    return (None, f"skipped: campaign {camp}") if camp else (wm, "on")
+
+
+def watermark_top(s: Settings, hook_text: str | None) -> int | None:
+    """Top row of the watermark for render.watermark_position under_hook (None: bottom)."""
+    r = s.render
+    if r.watermark_position != "under_hook":
+        return None
+    bottom = hook_box_bottom(hook_text, s.captions)
+    if bottom is None:  # no hook: take its place
+        return s.captions.hook_y - round(r.watermark_size_px / 2)
+    return bottom + r.watermark_gap_px
+
+
+def watermark_filter(idx: int, src: str, dst: str, r, top: int | None = None) -> str:
+    """[idx:v] scaled to a circle of watermark_size_px at watermark_opacity over [src] → [dst], centred
+    horizontally: at row `top`, or watermark_bottom_px above the bottom edge when top is None."""
+    d = round(r.watermark_size_px / 2) * 2
+    y = f"{top}" if top is not None else f"H-h-{r.watermark_bottom_px}"
+    return (f"[{idx}:v]scale={d}:{d}:flags=lanczos,format=rgba,colorchannelmixer=aa={r.watermark_opacity:.3f}[wm];"
+            f"[{src}][wm]overlay=x=(W-w)/2:y={y}:format=auto:eof_action=repeat[{dst}]")
 
 
 async def render_clip(sess, job, dec, fin, asr: dict, base_path: Path | None = None) -> dict:
@@ -170,7 +212,12 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
             mix = beats.audio_mix(placed, sfx_idx, "a0", "a", s.beats)
             af += ";" + mix if mix else ";[a0]anull[a]"
         ov = beats.video_overlays(placed, img_idx, vbase, "basefx", s.beats, W)
-        fg = (graph + (";" + ov if ov else "") + f";[{'basefx' if ov else vbase}]subtitles=captions.ass:fontsdir=fonts[v]"
+        wm, wm_why = watermark_for(s, base)
+        if wm:
+            extra_inputs += ["-i", str(wm)]
+            wm_idx = extra_inputs.count("-i")  # input 0 is the raw window, then the extra inputs in order
+        fg = (graph + (";" + ov if ov else "") + f";[{'basefx' if ov else vbase}]subtitles=captions.ass:fontsdir=fonts"
+              + (f"[vs];{watermark_filter(wm_idx, 'vs', 'v', r, watermark_top(s, dec.hook_text))}" if wm else "[v]")
               + (";" + af if af else ""))
         tmp_out = tmpdir / "out.mp4"
         # input-side seek: filter time (captions, fades) starts at 0 = clip start; with re-encoding ffmpeg
@@ -210,6 +257,6 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
               "src": f"{si['w']}x{si['h']}@{si['fps']:.2f}", "caption_y": cap_y, "captions": cap_stats,
               "caption_source": cap_source, "trim_error_bound_ms": round(frame_err_ms, 1),
               "beats": [p.to_json() for p in placed], "speed_fx": span.to_json() if span else None,
-              "zoom_punches": len(placed) if zexpr and s.effects.zoom_enabled else 0}
+              "zoom_punches": len(placed) if zexpr and s.effects.zoom_enabled else 0, "watermark": wm_why}
     return {"clip_path": str(out_mp4), "sidecar_path": str(out_json), "thumb_path": str(out_jpg), "render": render,
             "final_words": words}

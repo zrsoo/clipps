@@ -146,6 +146,17 @@ class RenderCfg(BaseModel):
     loudnorm_i: float = -14.0
     loudnorm_tp: float = -1.0
     loudnorm_lra: float = 11.0
+    # our social avatar, bottom-center on top of everything (scripts/make_watermark.py builds it). Left off clips
+    # that match a campaign in the post queue: Reach's rules say "Logos of any kind are not allowed".
+    watermark: Path | None = ASSETS_DIR / "brand" / "watermark.png"
+    watermark_size_px: int = 140  # diameter on the 1080x1920 frame
+    watermark_opacity: float = 0.5
+    # bottom: centred, watermark_bottom_px above the bottom edge; under_hook: centred, watermark_gap_px under the
+    # hook title banner (where the hook would sit when a clip has none)
+    watermark_position: Literal["bottom", "under_hook"] = "bottom"
+    watermark_bottom_px: int = 130  # gap between the circle and the bottom edge (clears creator tags like ISHOWSPEED)
+    watermark_gap_px: int = 20  # gap between the hook banner and the circle
+    watermark_campaign_clips: bool = False  # True also watermarks campaign clips (risks a Reach strike)
 
 
 class BeatsCfg(BaseModel):
