@@ -68,6 +68,10 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("--judge", action="store_true", help="run the judge first (deferred/rejected:budget candidates)")
     rd.add_argument("--layout", choices=["center_crop", "fill_blur"], default=None)
 
+    c = sub.add_parser("cache", help="list cached VODs with size and when retention deletes them; --prune deletes the expired ones now")
+    c.add_argument("--prune", action="store_true", help="delete VODs clipped more than cache_retention_days ago")
+    c.add_argument("--dry-run", action="store_true", help="with --prune: only list what would be deleted")
+
     b = sub.add_parser("beats", help="meme sound/image library: measure trim points, preview sounds")
     bsub = b.add_subparsers(dest="beats_cmd", required=True)
     ba = bsub.add_parser("analyze", help="add new asset files to manifest.yaml and measure sounds' in/out/hit")
@@ -137,7 +141,39 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "beats":
         return _beats(s, args)
 
+    if args.cmd == "cache":
+        return _cache(s, args)
+
     return 2
+
+
+def _cache(s, args) -> int:
+    import time
+
+    from . import cache as vod_cache
+
+    cache, days = s.resolve(s.cache_dir), s.cache_retention_days
+    if args.prune:
+        freed = vod_cache.prune(cache, days, dry_run=args.dry_run)
+        verb = "would delete" if args.dry_run else "deleted"
+        for k, n in freed:
+            print(f"{verb} {k} ({n / 2**30:.1f} GB)")
+        print(f"{verb} {len(freed)} VOD(s), {sum(n for _, n in freed) / 2**30:.1f} GB")
+        return 0
+    now = time.time()
+    ents = vod_cache.status(cache, days)
+    for e in ents:
+        if e.inuse:
+            state = "in use (replay running)"
+        elif e.expires_at is None:
+            state = "kept (not clipped)"
+        elif e.expires_at <= now:
+            state = "expired, deleted at the next prune"
+        else:
+            state = f"deleted in {(e.expires_at - now) / 3600:.0f} h ({time.strftime('%b %d %H:%M', time.localtime(e.expires_at))})"
+        print(f"{e.bytes / 2**30:7.1f} GB  {e.key:<28} {state}")
+    print(f"{sum(e.bytes for e in ents) / 2**30:7.1f} GB  total in {cache}  (retention: {days:g} days after clipping)")
+    return 0
 
 
 def _beats(s, args) -> int:

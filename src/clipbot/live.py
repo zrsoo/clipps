@@ -429,12 +429,21 @@ class Watcher:
                     self._start(vid, LiveSession(s, vid, handle, title, shared=self.shared))
             await _wait(self.stop, s.watch.poll_s)
 
+    async def prune_cache(self) -> None:
+        """Hourly: delete replayed VODs past cache_retention_days (replays run in other processes)."""
+        from .pipeline import _prune_cache
+
+        while not self.stop.is_set():
+            await asyncio.get_running_loop().run_in_executor(None, _prune_cache, self.s)
+            await _wait(self.stop, 3600.0)
+
     async def run(self) -> None:
         chans = self.s.channels
         if not chans:
             raise SystemExit("no channels configured (clipbot.yaml: channels: [...])")
         event(log, f"watching {', '.join(chans)} every {self.s.watch.poll_s:.0f}s (Ctrl+C to stop)", console=True)
         pollers = [asyncio.create_task(self.poll_channel(h), name=f"poll-{h}") for h in chans]
+        pollers.append(asyncio.create_task(self.prune_cache(), name="cache-prune"))
         try:
             await asyncio.gather(*pollers)
         finally:

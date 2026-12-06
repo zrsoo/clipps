@@ -211,6 +211,8 @@ class Settings(BaseSettings):
     channels: list[str] = Field(default_factory=lambda: ["@IShowSpeed", "@adinross"])
     output_dir: Path = Path("clips")
     cache_dir: Path = Path("cache")
+    # replayed VODs (cache/<key>.*) are deleted this many days after the replay that clipped them; 0 keeps them
+    cache_retention_days: float = 2.0
     logs_dir: Path = Path("logs")
     ffmpeg_path: Path | None = None
     workers: int | Literal["auto"] = "auto"

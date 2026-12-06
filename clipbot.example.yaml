@@ -1,6 +1,7 @@
 # Copy to clipbot.yaml and edit. Env overrides: CLIPBOT_<SECTION>__<KEY>=value
 channels: ["@IShowSpeed", "@adinross"]   # YouTube @handles, Kick kick:<slug> and/or Twitch twitch:<login>, e.g. "kick:xqc", "twitch:lacy"
 output_dir: ./clips
+cache_retention_days: 2   # replayed VODs in cache/ are deleted 2 days after the replay that clipped them; 0 keeps them
 watch: {poll_s: 45}
 buffer: {dir: ./buffer, retain_s: 600, segment_s: 2}
 ingest: {max_height: 1080, cookies_file: secrets/cookies.txt, proxy: null}   # cookies used only if present

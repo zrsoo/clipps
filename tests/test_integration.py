@@ -72,6 +72,9 @@ def test_replay_slice_end_to_end(tmp_path, monkeypatch):
     s = load_settings(None, {"cache_dir": str(tmp_path / "cache"), "buffer": {"dir": str(tmp_path / "buffer")}})
     sess, stats = replay_session(s, str(video), chat_path=chat, out_dir=tmp_path / "out", quiet=True)
     assert stats["candidates"] >= 1, stats
+    # the finished replay starts the VOD's cache retention clock and releases it
+    key = sess.replay_info["key"]
+    assert (tmp_path / "cache" / f"{key}.clipped").exists() and not (tmp_path / "cache" / f"{key}.inuse").exists()
     recs = sess.runner.records
     acc = [r for r in recs if r["status"] == "accepted"]
     assert acc, [r["status"] for r in recs]

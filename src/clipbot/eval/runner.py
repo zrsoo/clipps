@@ -85,7 +85,7 @@ def run_eval(s: Settings, vods: Path, out: Path | None = None, judge: bool = Tru
         meta = fetch_meta(vid, cache, s.ingest.cookies_file, s.ingest.proxy)
         gts = gt_peaks(meta.heatmap)
         event(log, f"eval {vid}: {meta.title[:60]} ({meta.duration / 3600:.2f} h)", console=True)
-        sess, stats = replay_session(s, vid, judge=judge, out_dir=run_dir / "clips",
+        sess, stats = replay_session(s, vid, judge=judge, out_dir=run_dir / "clips", mark_clipped=False,
                                      features_png=run_dir / f"{vid}_features.png")
         cands = [c.to_dict() for c in sess.detector.candidates]
         records = sess.runner.records

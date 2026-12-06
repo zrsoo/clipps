@@ -80,6 +80,12 @@ download at 1080p60, a 0.3–0.4 GB ring buffer and ~200 MB of RAM (measured).
 
 Raw windows of accepted and deferred clips are kept under `<output_dir>/_raw/<video_id>/` so they can be re-rendered.
 
+`replay` keeps each VOD's download, segments and chat in `cache/` (12–30 GB a VOD). They are deleted
+`cache_retention_days` (default 2) after the replay that clipped them finishes; `watch` checks hourly and every
+`replay` checks at start. VODs never clipped (eval runs, a replay that crashed) are kept, and re-replaying a VOD
+restarts its clock. `clipbot cache` lists what's cached and when each VOD goes; `clipbot cache --prune` deletes
+the expired ones now.
+
 ## Config
 
 Copy `clipbot.example.yaml` to `clipbot.yaml`. Precedence is: CLI overrides > `CLIPBOT_<SECTION>__<KEY>`

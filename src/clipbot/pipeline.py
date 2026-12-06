@@ -174,9 +174,39 @@ def run_replay(s: Settings, source: str, **kw) -> int:
 def replay_session(s: Settings, source: str, *, speed: str = "max", start_s: float | None = None,
                    end_s: float | None = None, chat_path: Path | None = None, judge: bool = True,
                    render: bool = True, out_dir: Path | None = None, features_png: Path | None = None,
-                   quiet: bool = False) -> tuple["StreamSession", dict]:
-    info = _resolve_source(s, source, chat_path)
+                   quiet: bool = False, mark_clipped: bool = True) -> tuple["StreamSession", dict]:
+    """`mark_clipped`: a finished run starts the VOD's cache retention clock (off for eval runs, whose VODs stay)."""
+    from . import cache as vod_cache
+
     cache = s.resolve(s.cache_dir)
+    _prune_cache(s)
+    info = _resolve_source(s, source, chat_path)
+    vod_cache.mark_inuse(cache, info["key"])
+    done = False
+    try:
+        sess, stats = _replay(s, info, cache, speed=speed, start_s=start_s, end_s=end_s, judge=judge, render=render,
+                              out_dir=out_dir, features_png=features_png)
+        done = True
+    finally:
+        vod_cache.release(cache, info["key"], clipped=done and mark_clipped)
+    return sess, stats
+
+
+def _prune_cache(s: Settings) -> None:
+    from . import cache as vod_cache
+
+    try:
+        freed = vod_cache.prune(s.resolve(s.cache_dir), s.cache_retention_days)
+    except Exception:  # retention must never stop a replay or a watch
+        log.exception("cache prune failed")
+        return
+    if freed:
+        event(log, f"cache: deleted {len(freed)} VOD(s) clipped over {s.cache_retention_days:g} days ago, "
+                   f"{sum(n for _, n in freed) / 2**30:.1f} GB freed ({', '.join(k for k, _ in freed)})", console=True)
+
+
+def _replay(s: Settings, info: dict, cache: Path, *, speed: str, start_s: float | None, end_s: float | None,
+            judge: bool, render: bool, out_dir: Path | None, features_png: Path | None) -> tuple["StreamSession", dict]:
     src = ReplayFileSource(info["video"], cache, info["key"], info["start_utc"], s.buffer.segment_s).prepare()
     rms = src.rms05()
     dur = src.duration
