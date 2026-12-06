@@ -20,7 +20,7 @@ def _hms(s: str | None) -> float | None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="clipbot", description="Live YouTube stream → vertical Shorts")
+    p = argparse.ArgumentParser(prog="clipbot", description="Live YouTube / Kick stream → vertical Shorts")
     p.add_argument("--config", type=Path, default=None, help="clipbot.yaml (default ./clipbot.yaml if present)")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -30,8 +30,8 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--quick", action="store_true", help="skip network, model load and judge ping")
     d.add_argument("--json", type=Path, default=None, help="also write results as JSON")
 
-    w = sub.add_parser("watch", help="long-running live mode (all configured channels)")
-    w.add_argument("--video", default=None, help="run one live session on this live video id/URL instead")
+    w = sub.add_parser("watch", help="long-running live mode (all configured YouTube @handles and kick:<slug> channels)")
+    w.add_argument("--video", default=None, help="run one live session on this live stream instead: YouTube video id/URL, or a Kick channel URL (https://kick.com/<slug>) / kick:<slug>")
     w.add_argument("--no-judge", action="store_true", help="--video only: detect candidates, no judge/render")
     w.add_argument("--minutes", type=float, default=None, help="--video only: stop the session after N minutes")
 

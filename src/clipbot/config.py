@@ -181,6 +181,24 @@ class Settings(BaseSettings):
 
     _yaml_path: Path | None = None
 
+    @field_validator("channels")
+    @classmethod
+    def _channels(cls, v: list[str]) -> list[str]:
+        """YouTube `@handle`s pass through; Kick entries (`kick:<slug>` or a kick.com URL) become `kick:<slug>`."""
+        from .kick import kick_slug
+
+        out = []
+        for c in v:
+            c = str(c).strip()
+            slug = kick_slug(c)
+            if slug:
+                c = f"kick:{slug}"
+            elif c.lower().startswith("kick:") or "kick.com/" in c.lower():
+                raise ValueError(f"bad Kick channel {c!r}: use kick:<slug> or https://kick.com/<slug>")
+            if c and c not in out:
+                out.append(c)
+        return out
+
     @classmethod
     def settings_customise_sources(
         cls,

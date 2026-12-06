@@ -1,5 +1,5 @@
 # Copy to clipbot.yaml and edit. Env overrides: CLIPBOT_<SECTION>__<KEY>=value
-channels: ["@IShowSpeed", "@adinross"]
+channels: ["@IShowSpeed", "@adinross"]   # YouTube @handles and/or Kick kick:<slug>, e.g. "kick:xqc"
 output_dir: ./clips
 watch: {poll_s: 45}
 buffer: {dir: ./buffer, retain_s: 600, segment_s: 2}

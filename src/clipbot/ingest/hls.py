@@ -61,6 +61,28 @@ def pick_hls_formats(formats: list[dict], max_height: int = 1080) -> tuple[dict 
     return max(vonly, key=key), a
 
 
+def pick_variant(master: m3u8.M3U8, max_height: int = 1080):
+    """Best variant of a master playlist with height <= max_height (by height, fps, bandwidth); the
+    smallest one if all are taller. Audio-only variants (no resolution) are ignored when video exists."""
+    def h(p):
+        return (p.stream_info.resolution or (0, 0))[1]
+
+    def key(p):
+        si = p.stream_info
+        return h(p), float(getattr(si, "frame_rate", None) or 0), si.bandwidth or 0
+
+    vs = [p for p in master.playlists if h(p) > 0] or list(master.playlists)
+    if not vs:
+        return None
+    fit = [p for p in vs if h(p) <= max_height]
+    return max(fit, key=key) if fit else min(vs, key=key)
+
+
+def variant_desc(p) -> str:
+    fps = getattr(p.stream_info, "frame_rate", None)
+    return f"{(p.stream_info.resolution or (0, 0))[1]}p{int(fps) if fps else ''}"
+
+
 @dataclass
 class HlsStats:
     segments: int = 0
@@ -106,6 +128,8 @@ class LiveHlsSource:
         self.target_duration = 2.0
         self.stats = HlsStats()
         self.ended_reason: str | None = None
+        self.variant_desc = ""
+        self.seq_offset = 0  # added to playlist media sequence numbers after a sequence reset
 
     # ------------------------------------------------------------------ resolve
     def resolve(self) -> str:
@@ -186,17 +210,27 @@ class LiveHlsSource:
         r.raise_for_status()
         pl = m3u8.loads(r.text, uri=url)
         if pl.is_variant and not audio:  # master playlist: take the best variant <= max_height
-            vs = sorted(pl.playlists, key=lambda p: (p.stream_info.resolution or (0, 0))[1])
-            vs = [p for p in vs if (p.stream_info.resolution or (0, 0))[1] <= self.max_height] or vs
-            self.url = vs[-1].absolute_uri
+            v = pick_variant(pl, self.max_height)
+            if v is None:
+                raise StreamEnded("master playlist has no video variants")
+            self.url = v.absolute_uri
+            self.variant_desc = variant_desc(v)
             return await self._fetch_playlist(client)
         if pl.target_duration:
             self.target_duration = float(pl.target_duration)
         return pl
 
     async def _ingest(self, client: httpx.AsyncClient, pl: m3u8.M3U8, apl: m3u8.M3U8 | None, on_segment) -> int:
-        seq0 = pl.media_sequence or 0
-        amap = {(apl.media_sequence or 0) + i: sg for i, sg in enumerate(apl.segments)} if apl else None
+        seq0 = (pl.media_sequence or 0) + self.seq_offset
+        if self.last_seq is not None and pl.segments and seq0 + len(pl.segments) - 1 < self.last_seq - 5:
+            # media sequence jumped backwards (broadcaster reconnected → new IVS/HLS session): renumber so
+            # the new segments continue after the old ones instead of being skipped as already seen
+            shift = self.last_seq + 1 - seq0
+            self.seq_offset += shift
+            seq0 += shift
+            event(log, f"live HLS {self.video_id}: media sequence reset (stream restarted); "
+                       f"renumbering by +{shift}", console=True, level=logging.WARNING)
+        amap = {(apl.media_sequence or 0) + self.seq_offset + i: sg for i, sg in enumerate(apl.segments)} if apl else None
         segs = list(enumerate(pl.segments))
         if self.last_seq is None:  # join near the live edge
             tail, acc = [], 0.0

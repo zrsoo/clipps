@@ -206,9 +206,16 @@ class ClipWorker:
         c, sess = job.cand, self.sess
         vid = sess.video_id
         t_link = int(rec["vod_t"]) if rec.get("vod_t") is not None else None
+        link_fn = getattr(sess, "stream_link", None)  # set by non-YouTube live sessions (Kick)
+        if callable(link_fn):
+            url = link_fn(rec)
+        elif str(vid).startswith("kick-"):  # Kick clip re-rendered later: no live session to ask
+            url = f"https://kick.com/{str(sess.channel).lstrip('@')}"
+        else:
+            url = f"https://youtu.be/{vid}?t={t_link}" if t_link is not None else f"https://youtu.be/{vid}"
         side = {
-            "candidate_id": c.id, "video_id": vid,
-            "stream_url_at_t": f"https://youtu.be/{vid}?t={t_link}" if t_link is not None else f"https://youtu.be/{vid}",
+            "candidate_id": c.id, "video_id": vid, "platform": "kick" if str(vid).startswith("kick-") else "youtube",
+            "stream_url_at_t": url,
             "onset_utc": c.onset_utc, "peak_utc": c.peak_utc, "window": [c.window_start_utc, c.window_end_utc],
             "final_start_utc": rec["final_start_utc"], "final_end_utc": rec["final_end_utc"],
             "duration": round(fin.end_s - fin.start_s, 3), "score_max": c.score_max,

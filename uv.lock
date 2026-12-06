@@ -258,6 +258,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyyaml" },
+    { name = "websockets" },
     { name = "yt-dlp", extra = ["default"] },
 ]
 
@@ -291,6 +292,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.10" },
     { name = "pydantic-settings", specifier = ">=2.7" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "websockets", specifier = ">=15" },
     { name = "yt-dlp", extras = ["default"], specifier = "==2026.11.23" },
 ]
 provides-extras = ["cuda"]
