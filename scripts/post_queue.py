@@ -14,9 +14,11 @@ Run from the repo root:
   python scripts/post_queue.py note <id> <text>
   python scripts/post_queue.py lock | heartbeat | unlock  one posting run at a time
 
-Batches: each night has two posting rounds. `next` hands out at most `daily_cap` clips per calendar
-day (settings.daily_cap, default 10). Before settings.round2_from (default 02:30) it stops at half
-of what today will post (rounded up), so the approved clips split across the two rounds; from
+Batches: each night has two posting rounds. Each platform gets at most `daily_cap` posts per
+calendar day (settings.daily_cap, default 10, counted per platform). `next` claims a clip together
+with `post_now`: the platforms from its todo that still have room today; platforms without room
+stay in todo for a later day. Before settings.round2_from (default 02:30) `next` stops once half
+of today's posts (rounded up) are claimed, so the work splits across the two rounds; from
 round2_from on it hands out the rest. A clip claimed today but not finished comes back first.
 
 Files (gitignored): buffer/post-queue.json, buffer/upload/<campaign>/<clip name>.mp4.
@@ -138,25 +140,41 @@ def cmd_add(q: dict, a) -> None:
 
 def cmd_next(q: dict, _a) -> bool:
     today = date.today().isoformat()
+    cap = q["settings"]["daily_cap"]
     live = [it for it in q["items"] if it["approved"] and it["todo"] and not it["hold"]]
     claimed = [it for it in q["items"] if it.get("claimed_on") == today]
-    pick = next((it for it in live if it.get("claimed_on") == today), None)  # unfinished from earlier today
+    used = {p: sum(p in it.get("post_now", []) for it in claimed) for p in PLATFORMS}
+    # a clip claimed earlier today that still has claimed platforms left comes back first
+    pick = next((it for it in live if it.get("claimed_on") == today
+                 and set(it.get("post_now", [])) & set(it["todo"])), None)
     if pick is None:
         pending = [it for it in live if it.get("claimed_on") != today]
-        target = min(q["settings"]["daily_cap"], len(claimed) + len(pending))
+        room = dict(used)
+        plan = []  # (clip, platforms it would get today), in queue order
+        for it in pending:
+            ps = [p for p in it["todo"] if room[p] < cap]
+            if ps:
+                plan.append((it, ps))
+                for p in ps:
+                    room[p] += 1
+        done = sum(used.values())  # posts claimed today
+        target = done + sum(len(ps) for _, ps in plan)
         round2 = datetime.now().strftime("%H:%M") >= q["settings"]["round2_from"]
         limit = target if round2 else -(-target // 2)
-        if not pending or len(claimed) >= limit:
-            why = ("no approved clips left to post" if not pending else
-                   f"daily cap reached ({len(claimed)}/{q['settings']['daily_cap']})" if round2 else
-                   f"round 1 done ({len(claimed)}/{limit}); the rest is for round 2")
+        if not plan or done >= limit:
+            capped = [p for p in PLATFORMS if used[p] >= cap]
+            why = ("round 1 done ({}/{} posts); the rest is for round 2".format(done, limit) if plan else
+                   "daily cap of {} reached on {}; nothing else to post today".format(cap, ", ".join(capped)) if capped and pending else
+                   "no approved clips left to post")
             print("null")
             print(why, file=sys.stderr)
             return False
-        pick = pending[0]
+        pick, ps = plan[0]
         pick["claimed_on"] = today
         pick["claimed_at"] = now()
+        pick["post_now"] = ps
     out = dict(pick)
+    out["post_now"] = [p for p in pick["post_now"] if p in pick["todo"]]
     out["campaign_info"] = q["campaigns"].get(pick["campaign"]) if pick["campaign"] else None
     out["file_abs"] = str(ROOT / pick["file"])
     print(json.dumps(out, ensure_ascii=False, indent=2))
