@@ -27,6 +27,10 @@ Commands (run from the repo root):
   python scripts/post_queue.py note <id> <text>
   python scripts/post_queue.py lock | heartbeat | unlock  one posting run at a time
 
+Priority: campaign clips are posted before clips with no campaign, whatever order they were queued in, so
+a campaign clip queued late takes today's slots and a no-campaign clip waits for a later day instead
+(queue order inside each group). A clip claimed earlier today and only partly posted still comes first.
+
 Batches: each night has two posting rounds. Each platform gets at most `daily_cap` posts per
 calendar day (settings.daily_cap in the queue file, default 10, counted per platform). `next` claims
 a clip together with `post_now`: the platforms from its todo that still have room today; platforms
@@ -293,9 +297,10 @@ def cmd_next(p: Paths, _a) -> None:
         pick = next((it for it in live if it.get("claimed_on") == today
                      and set(it.get("post_now", [])) & set(it["todo"])), None)
         if pick is None:
-            pending = [it for it in live if it.get("claimed_on") != today]
+            # campaign clips first (they pay), then the rest; queue order inside each group
+            pending = sorted((it for it in live if it.get("claimed_on") != today), key=lambda it: not it["campaign"])
             room = dict(used)
-            plan = []  # (clip, platforms it would get today), in queue order
+            plan = []  # (clip, platforms it would get today), in posting order
             for it in pending:
                 ps = [x for x in it["todo"] if room[x] < cap]
                 if ps:

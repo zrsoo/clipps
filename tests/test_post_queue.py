@@ -133,3 +133,25 @@ def test_sync_review(root):
     label(review, "twitch-v1_Emiru near miss", "down")  # changed my mind before it was posted
     assert pq.sync_review(root, review) == ["unapproved #1: Emiru near miss"]
     assert not down.with_suffix(".mp4").name in [it["title"] for it in pq.load(pq.Paths(root))["items"]]
+
+
+def test_campaign_clips_take_the_slots_first(root, monkeypatch, capsys):
+    for i in range(10):  # queued first, no campaign: fills every platform's cap on its own
+        pq.enqueue(clip(root, f"speed{i}", "IShowSpeed", "yt1"), approved=True, origin="t", root=root)
+    for i in range(3):  # campaign clips queued later
+        pq.enqueue(clip(root, f"emiru{i}"), approved=True, origin="t", root=root)
+    at(monkeypatch, 2026, 12, 7, 2, 50)  # round 2: hands out the whole day
+    order = []
+    while True:
+        pq.main(["next"], root=root)
+        out = capsys.readouterr().out.strip()
+        if out == "null":
+            break
+        it = json.loads(out)
+        order.append(it["title"])
+        for p in it["post_now"]:
+            pq.main(["record", str(it["id"]), p, "u"], root=root)
+    assert order[:3] == ["emiru0", "emiru1", "emiru2"]  # campaign first, in queue order
+    assert order[3:] == [f"speed{i}" for i in range(7)]  # the last 3 Speed clips wait for tomorrow
+    q = json.loads((root / "buffer" / "post-queue.json").read_text(encoding="utf-8"))
+    assert [it["title"] for it in q["items"] if it["todo"]] == ["speed7", "speed8", "speed9"]

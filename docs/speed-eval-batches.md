@@ -21,7 +21,9 @@ Ten clips: YouTube, TikTok and X each get all ten. Instagram gets only #14, beca
 | 22 | YT, TikTok, X | Speed tried teaching a fan to say 'picture' 😭 |
 | 23 | YT, TikTok, X | Speed read the Texas fans' shirts out loud 💀 |
 
-Batch 1 clips go on Instagram only if a later batch adds them by hand: `python scripts/post_queue.py add <clip> --platforms instagram --approve`. That makes a second queue item with the same source path, so check it's not already queued for Instagram.
+Campaign clips take the day's slots first. If Pilat (or another campaign) produces clips tonight, the last Speed clips and the Speed Instagram slot move to Dec 8 or later. `python scripts/post_queue.py list` shows what is still waiting.
+
+Batch 1 clips #15–#23 aren't queued for Instagram. To post one there later, add `"instagram"` to that item's `todo` in `buffer/post-queue.json` while no posting run holds the lock. `add` can't do it: the queue refuses a second item for the same file.
 
 ## Not posted yet (16 clips)
 
