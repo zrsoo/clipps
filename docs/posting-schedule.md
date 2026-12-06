@@ -23,7 +23,8 @@ Post each clip to all four platforms in one slot, then submit all four within th
 | **B: after school** | 15:00–16:00 | 20:00–21:00 | **22:00–23:00** | **22:00–23:00** | Peak Shorts window (Fri 3–7 PM ET) and UK prime time. Young gaming audience. |
 | **C: US prime time** | 19:00–20:00 | 00:00–01:00 | **02:00–03:00** | **02:00–03:00** | Evening is the strongest window for TikTok and Reels in most studies. Only usable if someone is awake. |
 
-- **Default:** use slots A and B every day, and add C only on nights when someone is up.
+- **Chosen (2026-12-06): slot C, automated.** A scheduled task (`campaign-post-slot-c` in the Claude app) fires at **01:45 and 02:45 Romania time** (up to ~15 min later), and each run posts one approved clip from the queue to all its platforms and submits them, so the posts land around 02:00 and 03:00. Steps and guardrails: `docs/posting-runbook.md`. Queue: `python scripts/post_queue.py`. The computer has to be awake with the Claude app and Chrome (with the Claude extension) open.
+- Slots A and B stay available for posting by hand.
 - **Romania vs US Eastern:** Romania is 7 hours ahead of US Eastern most of the year. The gap drops to **6 hours** for about 2 weeks in March and 1 week in late October/early November, because the US and EU switch clocks on different dates. In those weeks the US times land one hour later on the Romanian clock.
 - **Days:** post every day. For a gaming/streamer audience, weekends aren't dead. If you have to drop days, keep **Thu–Sat for Shorts** and **Tue–Thu for X / Reels / TikTok**, where the studies agree most.
 
