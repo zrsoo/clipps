@@ -39,18 +39,19 @@ These override everything below.
 
 1. `python scripts/post_queue.py lock`. Stop if it's locked.
 2. `python scripts/post_queue.py sync-review`, then `python scripts/post_queue.py next`. If the first `next` prints `null`, log the reason it gave, unlock and stop.
-3. **Browser: the one on this computer.** Load the Claude in Chrome tools in one ToolSearch call (`list_connected_browsers`, `select_browser`, `tabs_context_mcp`, `tabs_create_mcp`, `tabs_close_mcp`, `navigate`, `computer`, `find`, `read_page`, `javascript_tool`, `file_upload`, `browser_batch`). Both computers' browsers can be connected to the account at once, so pick the local one:
+3. **Browser: the one on this computer.** Load the Claude in Chrome tools in one ToolSearch call (`list_connected_browsers`, `select_browser`, `tabs_context_mcp`, `tabs_create_mcp`, `tabs_close_mcp`, `navigate`, `computer`, `find`, `read_page`, `javascript_tool`, `file_upload`, `browser_batch`, `resize_window`). Both computers' browsers can be connected to the account at once, so pick the local one:
    1. Read this computer's fingerprint in PowerShell: `(Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors` and `(Get-CimInstance Win32_VideoController).Name` (a laptop lists two GPUs).
    2. `list_connected_browsers`. If one is marked `onThisComputer: true`, select it with `select_browser`. Otherwise select each listed browser in turn.
    3. Verify the selected browser: open a new tab on `https://example.com` and run `({cores: navigator.hardwareConcurrency, gpu: (()=>{const g=document.createElement('canvas').getContext('webgl');return g.getParameter(g.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)})()})`. It's this computer's browser when the core count matches and the GPU string names one of this computer's GPUs. Close the tab.
    4. Never post from a browser that doesn't match. If none matches, log "this computer's browser isn't connected", unlock and stop (no hold: the clips are fine).
+   5. Open the tab you'll post from, then `resize_window` it to 1920×1032, the size the coordinates below were taken at (a new tab group can open in a small or minimized window). Don't check the size afterwards or stop over it: if the window didn't change, carry on and find elements by their labels.
 4. For each clip `next` gives you:
    1. **Campaign check.** If `campaign_info` is `null`, the clip has no campaign: post it and skip every submission step. Otherwise open `campaign_info.submit_url` (once per campaign per run is enough). If the campaign shows as ended, paused or out of budget, **post the clip anyway** and skip its submission steps; `note <id> "campaign ended: not submitted"` and say so in the run log. Don't hold it.
    2. Post to each platform in `post_now` (not the rest of `todo`), in this order: start the **YouTube** upload as a draft, then **TikTok**, **Instagram**, **X** (posting and submitting each one before the next), then come back and **publish YouTube** and submit it. After each post: `record <id> <platform> <url>`; after each submission: `submitted <id> <platform>`; then `heartbeat`.
    3. Append the clip's run-log line, then call `next` again. Stop when it prints `null`.
 5. Close your tabs, append the run's closing log line, `unlock`.
 
-The coordinates below are what the pages used on 2026-12-06 at the browser's usual size. Prefer finding elements by their label (`find`, `read_page`) and take a screenshot before clicking.
+The coordinates below are what the pages used on 2026-12-06 with the window at 1920×1032 (step 3.5). Prefer finding elements by their label (`find`, `read_page`) and take a screenshot before clicking.
 
 ### YouTube Shorts (@zrs-clipzz, Studio in Romanian)
 
