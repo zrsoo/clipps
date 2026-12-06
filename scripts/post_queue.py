@@ -5,14 +5,19 @@ this script, so the JSON stays valid and every change is timestamped.
 
 Run from the repo root:
   python scripts/post_queue.py list
-  python scripts/post_queue.py add <campaign> <clip.mp4>... [--platforms youtube,tiktok,instagram,x] [--approve]
+  python scripts/post_queue.py add <clip.mp4>... [--campaign <name>] [--platforms youtube,tiktok,instagram,x] [--approve]
   python scripts/post_queue.py approve <id>...            (or --all)
-  python scripts/post_queue.py next                       next approved item with platforms left, as JSON
+  python scripts/post_queue.py next                       claim the next clip to post now, as JSON ("null" when done)
   python scripts/post_queue.py record <id> <platform> <url>
   python scripts/post_queue.py submitted <id> <platform>
   python scripts/post_queue.py hold <id> <reason>         stop posting an item until someone looks at it
   python scripts/post_queue.py note <id> <text>
-  python scripts/post_queue.py lock | unlock              one posting run at a time
+  python scripts/post_queue.py lock | heartbeat | unlock  one posting run at a time
+
+Batches: each night has two posting rounds. `next` hands out at most `daily_cap` clips per calendar
+day (settings.daily_cap, default 10). Before settings.round2_from (default 02:30) it stops at half
+of what today will post (rounded up), so the approved clips split across the two rounds; from
+round2_from on it hands out the rest. A clip claimed today but not finished comes back first.
 
 Files (gitignored): buffer/post-queue.json, buffer/upload/<campaign>/<clip name>.mp4.
 Campaigns are defined by hand in the queue file's "campaigns" object.
@@ -26,7 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,7 +42,8 @@ PLATFORMS = ["youtube", "tiktok", "instagram", "x"]  # posting order inside a sl
 MAX_BYTES = 9_500_000  # Claude in Chrome's file_upload takes at most 10 MB
 TARGET_BYTES = 9_200_000
 AUDIO_KBPS = 128
-LOCK_MINUTES = 75
+LOCK_MINUTES = 30  # a lock without a heartbeat for this long is stale
+DEFAULT_SETTINGS = {"daily_cap": 10, "round2_from": "02:30"}
 
 
 def now() -> str:
@@ -45,9 +51,9 @@ def now() -> str:
 
 
 def load() -> dict:
-    if not QUEUE.exists():
-        return {"campaigns": {}, "items": []}
-    return json.loads(QUEUE.read_text(encoding="utf-8"))
+    q = json.loads(QUEUE.read_text(encoding="utf-8")) if QUEUE.exists() else {"campaigns": {}, "items": []}
+    q["settings"] = {**DEFAULT_SETTINGS, **q.get("settings", {})}
+    return q
 
 
 def save(q: dict) -> None:
@@ -93,9 +99,11 @@ def upload_copy(src: Path, dst: Path) -> None:
 
 
 def cmd_add(q: dict, a) -> None:
-    camp = q["campaigns"].get(a.campaign)
-    if camp is None:
-        sys.exit(f"unknown campaign {a.campaign!r}; add it to {QUEUE} under \"campaigns\" first")
+    camp = None
+    if a.campaign:
+        camp = q["campaigns"].get(a.campaign)
+        if camp is None:
+            sys.exit(f"unknown campaign {a.campaign!r}; add it to {QUEUE} under \"campaigns\" first")
     platforms = a.platforms.split(",")
     for p in platforms:
         if p not in PLATFORMS:
@@ -107,7 +115,7 @@ def cmd_add(q: dict, a) -> None:
         if rel in known:
             print(f"already queued: {rel}")
             continue
-        dst = UPLOADS / a.campaign / src.name
+        dst = UPLOADS / (a.campaign or "no-campaign") / src.name
         if not dst.exists():
             upload_copy(src, dst)
         title = src.stem
@@ -115,7 +123,7 @@ def cmd_add(q: dict, a) -> None:
             "id": max((it["id"] for it in q["items"]), default=0) + 1,
             "campaign": a.campaign,
             "title": title,
-            "caption": f"{title} {camp['hashtags']}",
+            "caption": f"{title} {camp['hashtags']}" if camp else title,
             "source": rel,
             "file": dst.relative_to(ROOT).as_posix(),
             "approved": a.approve,
@@ -128,15 +136,31 @@ def cmd_add(q: dict, a) -> None:
         print(f"queued #{q['items'][-1]['id']}: {title}  ({dst.stat().st_size / 1e6:.1f} MB)")
 
 
-def cmd_next(q: dict, _a) -> None:
-    for it in q["items"]:
-        if it["approved"] and it["todo"] and not it["hold"]:
-            out = dict(it)
-            out["campaign_info"] = q["campaigns"][it["campaign"]]
-            out["file_abs"] = str(ROOT / it["file"])
-            print(json.dumps(out, ensure_ascii=False, indent=2))
-            return
-    print("null")
+def cmd_next(q: dict, _a) -> bool:
+    today = date.today().isoformat()
+    live = [it for it in q["items"] if it["approved"] and it["todo"] and not it["hold"]]
+    claimed = [it for it in q["items"] if it.get("claimed_on") == today]
+    pick = next((it for it in live if it.get("claimed_on") == today), None)  # unfinished from earlier today
+    if pick is None:
+        pending = [it for it in live if it.get("claimed_on") != today]
+        target = min(q["settings"]["daily_cap"], len(claimed) + len(pending))
+        round2 = datetime.now().strftime("%H:%M") >= q["settings"]["round2_from"]
+        limit = target if round2 else -(-target // 2)
+        if not pending or len(claimed) >= limit:
+            why = ("no approved clips left to post" if not pending else
+                   f"daily cap reached ({len(claimed)}/{q['settings']['daily_cap']})" if round2 else
+                   f"round 1 done ({len(claimed)}/{limit}); the rest is for round 2")
+            print("null")
+            print(why, file=sys.stderr)
+            return False
+        pick = pending[0]
+        pick["claimed_on"] = today
+        pick["claimed_at"] = now()
+    out = dict(pick)
+    out["campaign_info"] = q["campaigns"].get(pick["campaign"]) if pick["campaign"] else None
+    out["file_abs"] = str(ROOT / pick["file"])
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return True
 
 
 def cmd_list(q: dict, _a) -> None:
@@ -144,7 +168,8 @@ def cmd_list(q: dict, _a) -> None:
         state = "HOLD" if it["hold"] else ("todo " + ",".join(it["todo"]) if it["todo"] else "done")
         unsub = [p for p, v in it["posts"].items() if not v.get("submitted_at")]
         flag = "approved" if it["approved"] else "NOT approved"
-        print(f"#{it['id']:<3} {flag:<12} {state:<34} {it['title']}"
+        day = it.get("claimed_on") or ""
+        print(f"#{it['id']:<3} {flag:<12} {day:<10} {state:<34} {it['title']}"
               + (f"  [not submitted: {','.join(unsub)}]" if unsub else ""))
 
 
@@ -190,20 +215,28 @@ def cmd_lock(_q, _a) -> None:
     print("locked")
 
 
+def cmd_heartbeat(_q, _a) -> None:
+    if not LOCK.exists():
+        sys.exit("not locked")
+    os.utime(LOCK)
+    print("ok")
+
+
 def cmd_unlock(_q, _a) -> None:
     LOCK.unlink(missing_ok=True)
     print("unlocked")
 
 
 def main() -> None:
-    sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     sub.add_parser("next")
     s = sub.add_parser("add")
-    s.add_argument("campaign")
     s.add_argument("clips", nargs="+")
+    s.add_argument("--campaign", default=None, help="campaign key from the queue file; omit for clips with no campaign")
     s.add_argument("--platforms", default=",".join(PLATFORMS))
     s.add_argument("--approve", action="store_true")
     s = sub.add_parser("approve")
@@ -223,12 +256,13 @@ def main() -> None:
     s.add_argument("id", type=int)
     s.add_argument("text")
     sub.add_parser("lock")
+    sub.add_parser("heartbeat")
     sub.add_parser("unlock")
     a = p.parse_args()
 
     q = load()
-    globals()[f"cmd_{a.cmd}"](q, a)
-    if a.cmd not in ("list", "next", "lock", "unlock"):
+    changed = globals()[f"cmd_{a.cmd}"](q, a)
+    if a.cmd not in ("list", "next", "lock", "heartbeat", "unlock") or (a.cmd == "next" and changed):
         save(q)
 
 
