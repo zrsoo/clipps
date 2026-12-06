@@ -2,7 +2,7 @@
 
 The steps Claude follows when a scheduled posting run fires. There are two runs a night, at 01:45 and 02:45 Romania time (slot C, US prime time; see `docs/posting-schedule.md` for why). Each run posts a **batch**: the approved clips are split between the two runs, up to **10 posts per platform a day**. Each clip goes to the platforms `next` gives it, and every post is submitted to the clip's Content Rewards campaign, if it has one.
 
-Runs happen on this desktop (Windows name ZARIS, the user calls it bad-omen), which stays awake. Everything is posted **by driving the browser with the Claude in Chrome extension**, in the Microsoft Edge on this machine. Never use a platform API, an upload tool or a script to post.
+Runs happen on the user's laptop, **bad-omen**, which is meant to be always on. The other computer, **MEGATRON** (the desktop with the RTX 5070 Ti), isn't always on. A run uses **the browser on the computer it runs on**, whichever that is. Everything is posted **by driving that browser with the Claude in Chrome extension**. Never use a platform API, an upload tool or a script to post.
 
 The user set this up and authorized it in chat on 2026-12-06: Claude uploads queued, approved clips and submits them to the campaigns, with no one at the keyboard.
 
@@ -22,7 +22,7 @@ The user set this up and authorized it in chat on 2026-12-06: Claude uploads que
 
 These override everything below.
 
-1. **Only approved queue items, only through the extension.** Post only what `next` returns, only to its `post_now` platforms, and only by driving this machine's browser. Never post a file that isn't in the queue, and never change a title or caption beyond what this runbook says.
+1. **Only approved queue items, only through the extension.** Post only what `next` returns, only to its `post_now` platforms, and only by driving the browser on the computer this run is on. Never post a file that isn't in the queue, and never change a title or caption beyond what this runbook says.
 2. **Only inside the slot.** If the local time is outside 01:30–03:50 when the run starts (a missed run caught up later, say), do nothing: log it and stop. Don't claim a new clip after 04:00; log what's left and finish.
 3. **One run at a time.** Start with `lock`; if it prints `LOCKED`, stop. Run `heartbeat` after every platform, so a long batch keeps the lock (a lock with no heartbeat for 30 minutes counts as stale). Always `unlock` at the end, also after a failure.
 4. **Stop at anything a person must handle.** Never click through it or try to get around it. Run `hold <id> "<what you saw>"` and log it, then:
@@ -38,11 +38,11 @@ These override everything below.
 
 1. `python scripts/post_queue.py lock`. Stop if it's locked.
 2. `python scripts/post_queue.py sync-review`, then `python scripts/post_queue.py next`. If the first `next` prints `null`, log the reason it gave, unlock and stop.
-3. **Browser: this machine's Edge.** Load the Claude in Chrome tools in one ToolSearch call (`list_connected_browsers`, `select_browser`, `tabs_context_mcp`, `tabs_create_mcp`, `tabs_close_mcp`, `navigate`, `computer`, `find`, `read_page`, `javascript_tool`, `file_upload`, `browser_batch`). Other computers' browsers can be connected to the same account too (MEGATRON isn't always on), so pick this one:
-   1. `list_connected_browsers`. Select deviceId `9e421c64-2272-471b-bed4-c66505463139` with `select_browser` (it was this machine's Edge on 2026-12-06).
-   2. Verify it: open a new tab on `https://example.com` and run `({ua: navigator.userAgent, cores: navigator.hardwareConcurrency, gpu: (()=>{const g=document.createElement('canvas').getContext('webgl');return g.getParameter(g.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)})()})`. This machine gives `Edg/` in the user agent, 16 cores and an **NVIDIA GeForce RTX 5070 Ti**.
-   3. If that deviceId isn't listed or doesn't match, try each other listed browser the same way. Never post from a browser that doesn't match this machine.
-   4. If none matches, log "this machine's browser not connected", unlock and stop (no hold: the clips are fine).
+3. **Browser: the one on this computer.** Load the Claude in Chrome tools in one ToolSearch call (`list_connected_browsers`, `select_browser`, `tabs_context_mcp`, `tabs_create_mcp`, `tabs_close_mcp`, `navigate`, `computer`, `find`, `read_page`, `javascript_tool`, `file_upload`, `browser_batch`). Both computers' browsers can be connected to the account at once, so pick the local one:
+   1. Read this computer's fingerprint in PowerShell: `(Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors` and `(Get-CimInstance Win32_VideoController).Name` (a laptop lists two GPUs).
+   2. `list_connected_browsers`. If one is marked `onThisComputer: true`, select it with `select_browser`. Otherwise select each listed browser in turn.
+   3. Verify the selected browser: open a new tab on `https://example.com` and run `({cores: navigator.hardwareConcurrency, gpu: (()=>{const g=document.createElement('canvas').getContext('webgl');return g.getParameter(g.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)})()})`. It's this computer's browser when the core count matches and the GPU string names one of this computer's GPUs. Close the tab.
+   4. Never post from a browser that doesn't match. If none matches, log "this computer's browser isn't connected", unlock and stop (no hold: the clips are fine).
 4. For each clip `next` gives you:
    1. **Campaign check.** If `campaign_info` is `null`, the clip has no campaign: post it and skip every submission step. Otherwise open `campaign_info.submit_url` (once per campaign per run is enough). If the campaign shows as ended, paused or out of budget, **post the clip anyway** and skip its submission steps; `note <id> "campaign ended: not submitted"` and say so in the run log. Don't hold it.
    2. Post to each platform in `post_now` (not the rest of `todo`), in this order: start the **YouTube** upload as a draft, then **TikTok**, **Instagram**, **X** (posting and submitting each one before the next), then come back and **publish YouTube** and submit it. After each post: `record <id> <platform> <url>`; after each submission: `submitted <id> <platform>`; then `heartbeat`.
