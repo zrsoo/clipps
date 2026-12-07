@@ -13,8 +13,9 @@ How clips get in:
   it again if nothing has been posted yet.
 - By hand: `add <clip.mp4>... [--approve]`.
 Two queues share the file (items carry `"queue": "main"` or `"live"`; the ids are shared):
-- live: clips the live watcher (`clipbot watch`) renders. Posted as they come, one clip per hourly
-  posting run (`next-live`), to every platform, with no daily cap (user, 2026-12-07).
+- live: clips the live watcher (`clipbot watch`) renders. Posted to every platform as soon as they're
+  queued (a posting run every few minutes calls `next-live`), with no daily cap; a backlog of clips
+  older than settings.live_fresh_min drains at one an hour (user, 2026-12-07).
 - main: everything else (VOD replays, eval batches, near misses, clips added by hand), posted by the
   nightly slot C runs (`next`) under the daily cap.
 A clip's campaign is matched from its channel and video (each campaign's `channels` and optional
@@ -28,7 +29,7 @@ Commands (run from the repo root):
   python scripts/post_queue.py approve <id>...            (or --all)
   python scripts/post_queue.py sync-review                queue 👍-rated near misses from review/labels.jsonl
   python scripts/post_queue.py next                       main queue: claim the next clip to post now, as JSON ("null" when done)
-  python scripts/post_queue.py next-live                  live queue: claim this hour's clip, as JSON ("null" when none is due)
+  python scripts/post_queue.py next-live                  live queue: claim the clip to post now, as JSON ("null" when none is due)
   python scripts/post_queue.py record <id> <platform> <url>
   python scripts/post_queue.py submitted <id> <platform>
   python scripts/post_queue.py hold <id> <reason>         stop posting an item until someone looks at it
@@ -73,8 +74,9 @@ TARGET_BYTES = 9_200_000
 AUDIO_KBPS = 128
 LOCK_MINUTES = 30  # a run lock without a heartbeat for this long is stale
 DEFAULT_SETTINGS = {"daily_cap": 3, "round2_from": "02:30",  # main queue: 3 while the accounts are new (2026-12-06)
-                    "live_every_min": 60}  # live queue: one clip per hourly run
-LIVE_SLACK_MIN = 10  # a live run that fires early (scheduler jitter) still gets its hour's clip
+                    "live_fresh_min": 120,  # live queue: a clip this new posts on the next run...
+                    "live_every_min": 60}  # ...an older one (a backlog) at most one an hour
+LIVE_SLACK_MIN = 0  # live runs fire every few minutes now, so the backlog needs no early-fire slack
 REVIEW_DIR = "review"
 
 
@@ -388,10 +390,17 @@ def _print_claim(p: Paths, q: dict, pick: dict) -> None:
     print(json.dumps(out, ensure_ascii=False, indent=2))
 
 
+def _age_min(iso: str) -> float:
+    return (datetime.now(timezone.utc) - datetime.fromisoformat(iso)).total_seconds() / 60
+
+
 def cmd_next_live(p: Paths, _a) -> None:
-    """This hour's live clip: one clip per run, to every platform left in its todo, no daily cap. A clip
-    claimed earlier and not finished comes back first; otherwise campaign clips first, then queue order.
-    "null" when the queue is empty or a clip was already claimed within the last hour."""
+    """The next live clip to post now: one clip per call, to every platform left in its todo, no daily cap.
+    A clip claimed earlier and not finished comes back first. Then fresh clips (queued within
+    settings.live_fresh_min), which post right away: live clips are worth most while the moment is new
+    (user, 2026-12-07). Older clips (a backlog) go out at most one per settings.live_every_min, counted
+    from the last live claim. Campaign clips first, then queue order.
+    "null" when nothing is due (the reason goes to stderr)."""
     with locked(p):
         q = load(p)
         live = [it for it in q["items"] if it["approved"] and it["todo"] and not it["hold"]
@@ -404,10 +413,14 @@ def cmd_next_live(p: Paths, _a) -> None:
             every = float(q["settings"]["live_every_min"])
             age_min = (datetime.now(timezone.utc) - last).total_seconds() / 60 if last else None
             pending = sorted((it for it in live if not it.get("claimed_at")), key=lambda it: not it["campaign"])
-            if not pending or (age_min is not None and age_min < every - LIVE_SLACK_MIN):
+            fresh_min = float(q["settings"]["live_fresh_min"])
+            fresh = [it for it in pending if _age_min(it["added"]) < fresh_min]
+            if fresh:
+                pending = fresh
+            elif not pending or (age_min is not None and age_min < every - LIVE_SLACK_MIN):
                 print("null")
                 print("live queue empty" if not pending else
-                      f"one live clip an hour: the last was claimed {age_min:.0f} min ago "
+                      f"backlog: one live clip an hour, the last was claimed {age_min:.0f} min ago "
                       f"({len(pending)} waiting)", file=sys.stderr)
                 return
             pick = pending[0]

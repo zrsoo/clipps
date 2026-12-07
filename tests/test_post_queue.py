@@ -164,8 +164,9 @@ def _next_live(root, capsys):
 
 
 def test_live_queue_posts_one_clip_an_hour_with_no_cap(root, monkeypatch, capsys):
-    """Live clips have their own queue: one clip per hourly run, all platforms, no daily cap; the nightly
-    `next` never sees them and they don't use its cap."""
+    """A live backlog (clips older than live_fresh_min) drains one clip an hour, all platforms, no daily
+    cap; the nightly `next` never sees live clips and they don't use its cap."""
+    at(monkeypatch, 2026, 12, 7, 9, 0)  # queued in the morning: a backlog by 14:00
     for i in range(3):
         pq.enqueue(clip(root, f"main{i}", "IShowSpeed", "yt1"), approved=True, origin="t", root=root)
     for i in range(5):
@@ -223,3 +224,25 @@ def test_caption_gets_the_judges_hashtags(root, capsys):
     pq.main(["record", str(a["id"]), "x", "u"], root=root)
     with pytest.raises(SystemExit):
         pq.main(["tags", str(a["id"]), "other"], root=root)  # posted: the caption stays as it went out
+
+
+def test_fresh_live_clips_post_right_away(root, monkeypatch, capsys):
+    at(monkeypatch, 2026, 12, 7, 9, 0)
+    old = [pq.enqueue(clip(root, f"old{i}", "IShowSpeed", "yt1"), approved=True, origin="t", root=root, queue="live")
+           for i in range(2)]
+    at(monkeypatch, 2026, 12, 7, 14, 0)
+    new = [pq.enqueue(clip(root, f"new{i}", "IShowSpeed", "yt2"), approved=True, origin="t", root=root, queue="live")
+           for i in range(2)]
+    at(monkeypatch, 2026, 12, 7, 14, 5)
+    got = []
+    for _ in range(4):  # back-to-back runs: both fresh clips go now, ahead of the older backlog
+        it, why = _next_live(root, capsys)
+        if it is None:
+            break
+        got.append(it["title"])
+        for x in it["post_now"]:
+            pq.main(["record", str(it["id"]), x, "u"], root=root)
+    assert got == ["new0", "new1"] and "backlog" in why  # the backlog waits an hour after the last claim
+    at(monkeypatch, 2026, 12, 7, 15, 5)
+    assert _next_live(root, capsys)[0]["title"] == "old0"
+    assert [o["title"] for o in old] == ["old0", "old1"] and len(new) == 2

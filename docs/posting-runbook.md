@@ -2,7 +2,7 @@
 
 The steps Claude follows when a scheduled posting run fires. There are two runs a night, at 01:45 and 02:45 Romania time (slot C, US prime time; see `docs/posting-schedule.md` for why). Each run posts a **batch**: the approved clips are split between the two runs, up to **`settings.daily_cap` posts per platform a day** (3 since 2026-12-06, while the accounts are new). Campaign clips go first. Each clip goes to the platforms `next` gives it, and every post is submitted to the clip's Content Rewards campaign, if it has one.
 
-**Live runs** are separate: clips the live watcher makes go to their own **live queue** and are posted as they come, **one clip an hour**, every hour of the day, with no daily cap (user, 2026-12-07). The nightly runs never see them. See [Live runs](#live-runs) below; everything else in this runbook applies to them too.
+**Live runs** are separate: clips the live watcher makes go to their own **live queue** and are posted to every platform **as soon as they're ready** (a live run fires every 5 minutes), with no daily cap (user, 2026-12-07): clipping streams as they happen is the whole edge, and a live clip is worth most while the moment is new. A backlog of older live clips drains at one an hour. The nightly runs never see them. See [Live runs](#live-runs) below; everything else in this runbook applies to them too.
 
 Runs happen on the user's laptop, **bad-omen**, which is meant to be always on. The other computer, **MEGATRON** (the desktop with the RTX 5070 Ti), isn't always on. A run uses **the browser on the computer it runs on**, whichever that is. Everything is posted **by driving that browser with the Claude in Chrome extension**. Never use a platform API, an upload tool or a script to post.
 
@@ -56,14 +56,14 @@ These override everything below.
 
 ## Live runs
 
-A separate scheduled task fires every hour, around the clock. Clips the live watcher (`clipbot watch`) renders land in the **live queue** (`queue: live` in `list`); everything else (VOD replays, near misses, clips added by hand) stays in the main queue for the nightly runs. Move an item between them with `move {main|live} <id>...` (only while nothing of it is posted).
+A separate scheduled task (`live-post-hourly`, despite its ID) fires every 5 minutes, around the clock. Clips the live watcher (`clipbot watch`) renders land in the **live queue** (`queue: live` in `list`); everything else (VOD replays, near misses, clips added by hand) stays in the main queue for the nightly runs. Move an item between them with `move {main|live} <id>...` (only while nothing of it is posted).
 
-1. `lock`; stop if it prints `LOCKED` (a nightly run or the previous live run is still going: this hour's clip goes out next hour).
-2. `next-live`. It claims **one** live clip and gives it all its platforms in `post_now`, campaign clips first, then queue order. It prints `null` when the live queue is empty, or when a live clip was already claimed less than an hour ago (the reason goes to stderr). On `null`: unlock and stop; log a line only if the reason isn't "live queue empty".
-3. Run steps 3 and 4 above for that one clip (browser check, campaign check, post, record, submit, heartbeat). Don't call `next-live` again in the same run: one clip per run. If the run dies part way, the next run's `next-live` gives the same clip back with the platforms still left.
+1. `lock`; stop if it prints `LOCKED` (a nightly run or the previous live run is still going: the clip goes out on a later run).
+2. `next-live`. It claims **one** live clip and gives it all its platforms in `post_now`, campaign clips first, then queue order. Clips queued within `settings.live_fresh_min` (120 min) are due at once; older ones (a backlog) at most one per `settings.live_every_min` (60 min) after the last live claim. It prints `null` when nothing is due (the reason goes to stderr). On `null`: unlock and stop, and log nothing: most runs end here.
+3. Run steps 3 and 4 above for that one clip (browser check, campaign check, post, record, submit, heartbeat), briskly. Don't call `next-live` again in the same run: one clip per run; the next run picks up the next clip. If the run dies part way, the next run's `next-live` gives the same clip back with the platforms still left.
 4. Close your tabs, log, `unlock`.
 
-There's no daily cap on live posts and they don't count against the nightly cap.
+There's no daily cap on live posts and they don't count against the nightly cap. While a run is posting (about 7 minutes a clip), the runs that fire meanwhile find the lock and stop, so a burst of clips goes out about one every 10 minutes.
 
 The coordinates below are what the pages used on 2026-12-06 with the window at 1920×1032 (step 3.5). Prefer finding elements by their label (`find`, `read_page`) and take a screenshot before clicking.
 
