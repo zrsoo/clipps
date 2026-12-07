@@ -246,3 +246,18 @@ def test_fresh_live_clips_post_right_away(root, monkeypatch, capsys):
     at(monkeypatch, 2026, 12, 7, 15, 5)
     assert _next_live(root, capsys)[0]["title"] == "old0"
     assert [o["title"] for o in old] == ["old0", "old1"] and len(new) == 2
+
+
+def test_main_queue_is_only_for_campaign_vod_clips(root):
+    def side(p, mode):
+        meta = json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))
+        meta["mode"] = mode
+        p.with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
+        return p
+    vod_camp = pq.enqueue(side(clip(root, "e1"), "replay"), approved=True, origin="t", root=root, queue=None)
+    live_camp = pq.enqueue(side(clip(root, "e2"), "live"), approved=True, origin="t", root=root, queue=None)
+    vod_none = pq.enqueue(side(clip(root, "s1", "IShowSpeed", "yt1"), "replay"), approved=True, origin="t", root=root, queue=None)
+    old_none = pq.enqueue(clip(root, "s2", "IShowSpeed", "yt1"), approved=True, origin="t", root=root, queue=None)  # no mode
+    live_flag = pq.enqueue(clip(root, "e3"), approved=True, origin="t", root=root, queue=None, live=True)
+    assert [vod_camp["queue"], live_camp["queue"], vod_none["queue"], old_none["queue"], live_flag["queue"]] == \
+        ["main", "live", "live", "live", "live"]

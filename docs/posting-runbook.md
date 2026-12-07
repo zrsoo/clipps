@@ -2,7 +2,9 @@
 
 The steps Claude follows when a scheduled posting run fires. There are two runs a night, at 01:45 and 02:45 Romania time (slot C, US prime time; see `docs/posting-schedule.md` for why). Each run posts a **batch**: the approved clips are split between the two runs, up to **`settings.daily_cap` posts per platform a day** (3 since 2026-12-06, while the accounts are new). Campaign clips go first. Each clip goes to the platforms `next` gives it, and every post is submitted to the clip's Content Rewards campaign, if it has one.
 
-**Live runs** are separate: clips the live watcher makes go to their own **live queue** and are posted to every platform **as soon as they're ready** (a live run fires every 5 minutes), with no daily cap (user, 2026-12-07): clipping streams as they happen is the whole edge, and a live clip is worth most while the moment is new. A backlog of older live clips drains at one an hour. The nightly runs never see them. See [Live runs](#live-runs) below; everything else in this runbook applies to them too.
+**Which queue (user, 2026-12-07):** the nightly batches are only for **campaign clips cut from past VODs**. Everything else goes to the **live queue**: above all every clip cut live (campaign streams like Pilat's included, however many streams run at once), plus anything without a campaign.
+
+**Live runs** are separate: clips in the **live queue** and are posted to every platform **as soon as they're ready** (a live run fires every 5 minutes), with no daily cap (user, 2026-12-07): clipping streams as they happen is the whole edge, and a live clip is worth most while the moment is new. A backlog of older live clips drains at one an hour. The nightly runs never see them. See [Live runs](#live-runs) below; everything else in this runbook applies to them too.
 
 Runs happen on the user's laptop, **bad-omen**, which is meant to be always on. The other computer, **MEGATRON** (the desktop with the RTX 5070 Ti), isn't always on. A run uses **the browser on the computer it runs on**, whichever that is. Everything is posted **by driving that browser with the Claude in Chrome extension**. Never use a platform API, an upload tool or a script to post.
 
@@ -56,7 +58,7 @@ These override everything below.
 
 ## Live runs
 
-A separate scheduled task (`live-post-hourly`, despite its ID) fires every 5 minutes, around the clock. Clips the live watcher (`clipbot watch`) renders land in the **live queue** (`queue: live` in `list`); everything else (VOD replays, near misses, clips added by hand) stays in the main queue for the nightly runs. Move an item between them with `move {main|live} <id>...` (only while nothing of it is posted).
+A separate scheduled task (`live-post-hourly`, despite its ID) fires every 5 minutes, around the clock. Clips cut live (`clipbot watch`) and clips without a campaign land in the **live queue** (`queue: live` in `list`); campaign clips cut from past VODs go to the main queue for the nightly runs. A near miss rated 👍 later follows the same rule (the clip's sidecar records whether it was cut live). `add --queue main|live` overrides it. Move an item between them with `move {main|live} <id>...` (only while nothing of it is posted).
 
 1. `lock`; stop if it prints `LOCKED` (a nightly run or the previous live run is still going: the clip goes out on a later run).
 2. `next-live`. It claims **one** live clip and gives it all its platforms in `post_now`, campaign clips first, then queue order. Clips queued within `settings.live_fresh_min` (120 min) are due at once; older ones (a backlog) at most one per `settings.live_every_min` (60 min) after the last live claim. It prints `null` when nothing is due (the reason goes to stderr). On `null`: unlock and stop, and log nothing: most runs end here.

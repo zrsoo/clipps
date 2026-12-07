@@ -123,4 +123,4 @@ def test_replay_queue_handoff(tmp_path, monkeypatch):
         else:
             assert all(Path(r["clip_path"]).is_relative_to(out) for r in recs)
             assert sorted(c for c, _ in queued) == sorted(Path(r["clip_path"]) for r in recs)
-            assert all(kw["approved"] and kw["queue"] == "main" for _, kw in queued)  # a replay: main queue
+            assert all(kw["approved"] and kw["queue"] is None and kw["live"] is False for _, kw in queued)  # a replay: picked by campaign

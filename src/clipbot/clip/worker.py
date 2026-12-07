@@ -248,11 +248,12 @@ class ClipWorker:
         from ..post_queue import enqueue
 
         try:
-            # clips from a live stream go to the live queue (posted hourly, as they come); replays to the main one
-            queue = "live" if self.sess.mode == "live" else "main"
-            it = await asyncio.to_thread(enqueue, clip, approved=True, origin=origin, queue=queue)
+            # live clips (campaign or not) and non-campaign replays: the live queue, posted at once;
+            # campaign clips cut from a VOD: the main queue's nightly peak-hour runs (post_queue.queue_for)
+            it = await asyncio.to_thread(enqueue, clip, approved=True, origin=origin, queue=None,
+                                         live=self.sess.mode == "live")
             if it:
-                event(log, f"  post queue #{it['id']} ({queue}) [{it['campaign'] or 'no campaign'}]: {it['title']}",
+                event(log, f"  post queue #{it['id']} ({it['queue']}) [{it['campaign'] or 'no campaign'}]: {it['title']}",
                       console=True)
         except Exception as e:  # noqa: BLE001 — the clip is rendered; queueing can be redone by hand
             event(log, f"  post queue failed for {clip.name}: {e}  (queue it with scripts/post_queue.py add)",
@@ -293,6 +294,7 @@ class ClipWorker:
             "duration": round(fin.end_s - fin.start_s, 3), "score_max": c.score_max,
             "judge": rec["judge"], "transcript_words": rec.get("final_words", []), "latency": rec["latency"],
             "render": rec.get("render", {}), "features": c.features_snapshot,
+            "mode": sess.mode,  # "live" or a replay: picks the post queue for near misses rated later
         }
         atomic_write_json(Path(rec["sidecar_path"]), side)
 

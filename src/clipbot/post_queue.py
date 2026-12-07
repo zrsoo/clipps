@@ -12,12 +12,14 @@ How clips get in:
   approved (`sync-review`, also run by the review server after each rating). A later 👎 unapproves
   it again if nothing has been posted yet.
 - By hand: `add <clip.mp4>... [--approve]`.
-Two queues share the file (items carry `"queue": "main"` or `"live"`; the ids are shared):
-- live: clips the live watcher (`clipbot watch`) renders. Posted to every platform as soon as they're
-  queued (a posting run every few minutes calls `next-live`), with no daily cap; a backlog of clips
-  older than settings.live_fresh_min drains at one an hour (user, 2026-12-07).
-- main: everything else (VOD replays, eval batches, near misses, clips added by hand), posted by the
-  nightly slot C runs (`next`) under the daily cap.
+Two queues share the file (items carry `"queue": "main"` or `"live"`; the ids are shared). The rule
+(queue_for(), user 2026-12-07): the main queue is only for campaign clips cut from past VODs;
+everything else goes to the live queue, above all every clip the live watcher (`clipbot watch`)
+cuts, campaign or not and however many streams run at once.
+- live: posted to every platform as soon as it's queued (a posting run every few minutes calls
+  `next-live`), with no daily cap; a backlog of clips older than settings.live_fresh_min drains at
+  one an hour.
+- main: posted by the nightly slot C runs (`next`, US peak hours) under the daily cap.
 A clip's campaign is matched from its channel and video (each campaign's `channels` and optional
 `video_ids` in the queue file); a clip that matches none is posted without submitting.
 Caption: the title, then the campaign's required hashtags, then the clip's own 2-3 hashtags (the
@@ -25,7 +27,7 @@ judge's `hashtags`, user 2026-12-07), at most MAX_TAGS tags in all.
 
 Commands (run from the repo root):
   python scripts/post_queue.py list
-  python scripts/post_queue.py add <clip.mp4>... [--campaign <name>] [--platforms youtube,tiktok,instagram,x] [--approve]
+  python scripts/post_queue.py add <clip.mp4>... [--campaign <name>] [--platforms youtube,tiktok,instagram,x] [--approve] [--queue main|live]
   python scripts/post_queue.py approve <id>...            (or --all)
   python scripts/post_queue.py sync-review                queue 👍-rated near misses from review/labels.jsonl
   python scripts/post_queue.py next                       main queue: claim the next clip to post now, as JSON ("null" when done)
@@ -224,12 +226,28 @@ def queue_of(it: dict) -> str:
     return it.get("queue") or "main"
 
 
+def clip_is_live(src: Path) -> bool:
+    """Whether the clip was cut from a live stream (sidecar `mode`, written since 2026-12-07; older
+    clips count as not live)."""
+    try:
+        return json.loads(src.with_suffix(".json").read_text(encoding="utf-8")).get("mode") == "live"
+    except (OSError, ValueError):
+        return False
+
+
+def queue_for(campaign: str | None, live: bool) -> str:
+    """The main queue is only for campaign clips cut from past VODs; everything else, live clips first
+    of all, posts from the live queue as soon as it's ready (user, 2026-12-07)."""
+    return "main" if campaign and not live else "live"
+
+
 def enqueue(clip: Path, *, approved: bool, origin: str, root: Path = ROOT, campaign: str | None = None,
-            platforms: list[str] | None = None, queue: str = "main") -> dict | None:
+            platforms: list[str] | None = None, queue: str | None = "main", live: bool | None = None) -> dict | None:
     """Queue one rendered clip (makes the upload copy first). Returns the new item, or None when the
     clip is already queued. campaign=None matches one from the clip's channel and video id.
-    queue: "main" (nightly runs, daily cap) or "live" (hourly runs, see the module docstring)."""
-    if queue not in ("main", "live"):
+    queue: "main" (nightly runs, daily cap), "live" (posted as soon as it's ready, see the module
+    docstring) or None to pick by queue_for() (live=None reads it from the clip's sidecar)."""
+    if queue not in ("main", "live", None):
         raise ValueError(f"unknown queue {queue!r}")
     p = Paths(root)
     src = Path(clip).resolve()
@@ -240,6 +258,8 @@ def enqueue(clip: Path, *, approved: bool, origin: str, root: Path = ROOT, campa
     camp_key = campaign or campaign_for(q, *clip_origin(src))
     if camp_key and camp_key not in q["campaigns"]:
         raise ValueError(f"unknown campaign {camp_key!r}; add it to {p.queue} under \"campaigns\" first")
+    if queue is None:
+        queue = queue_for(camp_key, clip_is_live(src) if live is None else live)
     dst = p.uploads / (camp_key or "no-campaign") / src.name
     if not dst.exists():
         upload_copy(src, dst)  # slow (2-pass encode): outside the file lock
@@ -292,7 +312,7 @@ def sync_review(root: Path = ROOT, review_dir: Path | None = None) -> list[str]:
         cur = next((it for it in q["items"] if it["source"] == rel), None)
         if lab["label"] == "up":
             if cur is None:
-                it = enqueue(mp4, approved=True, origin="near miss, rated 👍", root=p.root)
+                it = enqueue(mp4, approved=True, origin="near miss, rated 👍", root=p.root, queue=None)
                 if it:
                     changed.append(f"queued #{it['id']}: {it['title']}")
             elif not cur["approved"]:
@@ -324,14 +344,14 @@ def cmd_add(p: Paths, a) -> None:
     for clip in a.clips:
         try:
             it = enqueue(Path(clip), approved=a.approve, origin="added by hand", root=p.root,
-                         campaign=a.campaign, platforms=platforms)
+                         campaign=a.campaign, platforms=platforms, queue=a.queue)
         except ValueError as e:
             sys.exit(str(e))
         if it is None:
             print(f"already queued: {clip}")
         else:
             size = (p.root / it["file"]).stat().st_size / 1e6
-            print(f"queued #{it['id']}: {it['title']}  [{it['campaign'] or 'no campaign'}]  ({size:.1f} MB)")
+            print(f"queued #{it['id']} ({it['queue']}): {it['title']}  [{it['campaign'] or 'no campaign'}]  ({size:.1f} MB)")
 
 
 def cmd_sync_review(p: Paths, a) -> None:
@@ -559,6 +579,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> None:
     s.add_argument("--campaign", default=None, help="campaign key from the queue file (default: matched from the clip's channel)")
     s.add_argument("--platforms", default=",".join(PLATFORMS))
     s.add_argument("--approve", action="store_true")
+    s.add_argument("--queue", choices=["main", "live"], default=None,
+                   help="default: main for a campaign clip cut from a VOD, live for everything else")
     s = sub.add_parser("sync-review")
     s.add_argument("--dir", type=Path, default=None, help=f"review dir (default: {REVIEW_DIR}/)")
     s = sub.add_parser("approve")
