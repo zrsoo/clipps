@@ -186,23 +186,26 @@ class LiveChatSource:
         self._stop.set()
 
     def _iter_once(self) -> Iterator[ChatEvent]:
-        if self.backend == "innertube":
-            from .chat_innertube import InnertubeChat, to_event
+        # Every attempt starts with innertube: a failed init is often a one-off (a bot-checked watch
+        # page), and chat-downloader is the weaker fallback (it never sends the cookies' session
+        # through YouTube's bot check), so it's only tried for the attempt whose innertube init failed.
+        from .chat_innertube import InnertubeChat, to_event
 
-            try:
-                it = InnertubeChat(self.video_id, self.cookies, self.proxy).init()
-            except Exception as e:  # noqa: BLE001
-                log.warning("live chat %s: innertube init failed (%s); falling back to chat-downloader",
-                            self.video_id, e)
-                self.backend = "chat-downloader"
-            else:
-                self.connected = True
-                self.last_ok = time.time()  # connected; an idle chat is not an outage
-                for _, name, r in it.live_items(self._stop):
-                    ev = to_event(None, name, r, None)
-                    if ev is not None:
-                        yield ev
-                return
+        try:
+            it = InnertubeChat(self.video_id, self.cookies, self.proxy).init()
+        except Exception as e:  # noqa: BLE001
+            log.warning("live chat %s: innertube init failed (%s); trying chat-downloader this time",
+                        self.video_id, e)
+            self.backend = "chat-downloader"
+        else:
+            self.backend = "innertube"
+            self.connected = True
+            self.last_ok = time.time()  # connected; an idle chat is not an outage
+            for _, name, r in it.live_items(self._stop):
+                ev = to_event(None, name, r, None)
+                if ev is not None:
+                    yield ev
+            return
         from chat_downloader import ChatDownloader
 
         kw = {"cookies": str(self.cookies)} if self.cookies and self.cookies.is_file() else {}
