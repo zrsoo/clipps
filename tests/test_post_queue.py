@@ -155,3 +155,52 @@ def test_campaign_clips_take_the_slots_first(root, monkeypatch, capsys):
     assert order[3:] == [f"speed{i}" for i in range(7)]  # the last 3 Speed clips wait for tomorrow
     q = json.loads((root / "buffer" / "post-queue.json").read_text(encoding="utf-8"))
     assert [it["title"] for it in q["items"] if it["todo"]] == ["speed7", "speed8", "speed9"]
+
+
+def _next_live(root, capsys):
+    pq.main(["next-live"], root=root)
+    out = capsys.readouterr()
+    return None if out.out.strip() == "null" else json.loads(out.out), out.err
+
+
+def test_live_queue_posts_one_clip_an_hour_with_no_cap(root, monkeypatch, capsys):
+    """Live clips have their own queue: one clip per hourly run, all platforms, no daily cap; the nightly
+    `next` never sees them and they don't use its cap."""
+    for i in range(3):
+        pq.enqueue(clip(root, f"main{i}", "IShowSpeed", "yt1"), approved=True, origin="t", root=root)
+    for i in range(5):
+        pq.enqueue(clip(root, f"live{i}", "IShowSpeed", "yt2"), approved=True, origin="t", root=root, queue="live")
+    pq.enqueue(clip(root, "campaign live"), approved=True, origin="t", root=root, queue="live")
+    at(monkeypatch, 2026, 12, 7, 14, 0)
+    it, _ = _next_live(root, capsys)
+    assert it["title"] == "campaign live" and it["post_now"] == pq.PLATFORMS  # campaign first
+    assert _next_live(root, capsys)[0]["id"] == it["id"]  # not finished: comes back, nothing new claimed
+    for x in pq.PLATFORMS:
+        pq.main(["record", str(it["id"]), x, "u"], root=root)
+    got, why = _next_live(root, capsys)
+    assert got is None and "one live clip an hour" in why
+    titles = []
+    for h in range(15, 21):  # one per hour, past any daily cap
+        at(monkeypatch, 2026, 12, 7, h, 0)
+        got, _ = _next_live(root, capsys)
+        if got is None:
+            break
+        titles.append(got["title"])
+        for x in got["post_now"]:
+            pq.main(["record", str(got["id"]), x, "u"], root=root)
+    assert titles == [f"live{i}" for i in range(5)]
+    assert _next_live(root, capsys)[1] == "live queue empty\n"
+    at(monkeypatch, 2026, 12, 7, 2, 50)  # the nightly run: main clips only, its cap untouched by live posts
+    per, _ = run_round(root, capsys)
+    assert per == {x: 3 for x in pq.PLATFORMS}
+
+
+def test_move_between_queues(root, capsys):
+    a = pq.enqueue(clip(root, "a", "IShowSpeed", "yt1"), approved=True, origin="t", root=root)
+    b = pq.enqueue(clip(root, "b", "IShowSpeed", "yt1"), approved=True, origin="t", root=root)
+    pq.main(["record", str(b["id"]), "x", "u"], root=root)
+    pq.main(["move", "live", str(a["id"])], root=root)
+    with pytest.raises(SystemExit):
+        pq.main(["move", "live", str(b["id"])], root=root)  # already posted somewhere: stays
+    q = json.loads((root / "buffer" / "post-queue.json").read_text(encoding="utf-8"))
+    assert [pq.queue_of(it) for it in q["items"]] == ["live", "main"]

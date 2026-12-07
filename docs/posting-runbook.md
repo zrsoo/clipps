@@ -2,13 +2,15 @@
 
 The steps Claude follows when a scheduled posting run fires. There are two runs a night, at 01:45 and 02:45 Romania time (slot C, US prime time; see `docs/posting-schedule.md` for why). Each run posts a **batch**: the approved clips are split between the two runs, up to **`settings.daily_cap` posts per platform a day** (3 since 2026-12-06, while the accounts are new). Campaign clips go first. Each clip goes to the platforms `next` gives it, and every post is submitted to the clip's Content Rewards campaign, if it has one.
 
+**Live runs** are separate: clips the live watcher makes go to their own **live queue** and are posted as they come, **one clip an hour**, every hour of the day, with no daily cap (user, 2026-12-07). The nightly runs never see them. See [Live runs](#live-runs) below; everything else in this runbook applies to them too.
+
 Runs happen on the user's laptop, **bad-omen**, which is meant to be always on. The other computer, **MEGATRON** (the desktop with the RTX 5070 Ti), isn't always on. A run uses **the browser on the computer it runs on**, whichever that is. Everything is posted **by driving that browser with the Claude in Chrome extension**. Never use a platform API, an upload tool or a script to post.
 
 The user set this up and authorized it in chat on 2026-12-06: Claude uploads queued, approved clips and submits them to the campaigns, with no one at the keyboard.
 
 ## Files
 
-- **Queue:** `buffer/post-queue.json`. Read and change it **only** through `python scripts/post_queue.py` (`list`, `sync-review`, `next`, `record`, `submitted`, `hold`, `note`, `lock`, `heartbeat`, `unlock`). Run every command from the repo root, `C:\hustle\clipps`.
+- **Queue:** `buffer/post-queue.json`. Read and change it **only** through `python scripts/post_queue.py` (`list`, `sync-review`, `next`, `next-live`, `record`, `submitted`, `hold`, `note`, `lock`, `heartbeat`, `unlock`). Run every command from the repo root, `C:\hustle\clipps`.
 - **Batches:** `next` decides what to post. It claims one clip at a time and prints it as JSON, or prints `null` when this run's batch is done (the reason goes to stderr). The JSON's `post_now` lists the platforms to post this clip to now; post to **only** those. Other platforms left in `todo` have hit today's cap of `settings.daily_cap` (3) posts per platform and wait for a later day. Before 02:30 `next` stops once about half of today's posts are handed out; from 02:30 on it hands out the rest. A clip claimed earlier today and not finished comes back first. So a run just calls `next` until it prints `null`. If the first run is still going at 02:30 it simply carries on into the second half, and the 02:45 run finds the lock and stops.
 - **Upload copies:** `buffer/upload/<campaign>/<title>.mp4` (`buffer/upload/no-campaign/` for clips without one), all under 10 MB (the browser extension's upload limit). The `next` output gives the absolute path as `file_abs`.
 - **Run log:** append to `logs/posting-runs.md` (create it if missing) one line per clip: local time, item id and title, each platform's link and whether it was submitted, and any problem. End the run with one line saying how many clips it posted and why it stopped.
@@ -23,7 +25,7 @@ The user set this up and authorized it in chat on 2026-12-06: Claude uploads que
 These override everything below.
 
 1. **Only approved queue items, only through the extension.** Post only what `next` returns, only to its `post_now` platforms, and only by driving the browser on the computer this run is on. Never post a file that isn't in the queue, and never change a title or caption beyond what this runbook says.
-2. **Only inside the slot.** If the local time is outside 01:30–03:50 when the run starts (a missed run caught up later, say), do nothing: log it and stop. Don't claim a new clip after 04:00; log what's left and finish.
+2. **Nightly runs only inside the slot.** (Live runs have no slot.) If the local time is outside 01:30–03:50 when the run starts (a missed run caught up later, say), do nothing: log it and stop. Don't claim a new clip after 04:00; log what's left and finish.
 3. **One run at a time.** Start with `lock`; if it prints `LOCKED`, stop. Run `heartbeat` after every platform, so a long batch keeps the lock (a lock with no heartbeat for 30 minutes counts as stale). Always `unlock` at the end, also after a failure.
 4. **Stop at anything a person must handle.** Never click through it or try to get around it. Run `hold <id> "<what you saw>"` and log it, then:
    - **Stop the whole run** (unlock and stop) on anything about the account or the browser: a CAPTCHA or any bot check, a sign-in page, a phone or identity verification, an upload limit ("daily upload limit", "Limita de încărcare zilnică"), or an account warning or restriction.
@@ -50,6 +52,17 @@ These override everything below.
    2. Post to each platform in `post_now` (not the rest of `todo`), in this order: start the **YouTube** upload as a draft, then **TikTok**, **Instagram**, **X** (posting and submitting each one before the next), then come back and **publish YouTube** and submit it. After each post: `record <id> <platform> <url>`; after each submission: `submitted <id> <platform>`; then `heartbeat`.
    3. Append the clip's run-log line, then call `next` again. Stop when it prints `null`.
 5. Close your tabs, append the run's closing log line, `unlock`.
+
+## Live runs
+
+A separate scheduled task fires every hour, around the clock. Clips the live watcher (`clipbot watch`) renders land in the **live queue** (`queue: live` in `list`); everything else (VOD replays, near misses, clips added by hand) stays in the main queue for the nightly runs. Move an item between them with `move {main|live} <id>...` (only while nothing of it is posted).
+
+1. `lock`; stop if it prints `LOCKED` (a nightly run or the previous live run is still going: this hour's clip goes out next hour).
+2. `next-live`. It claims **one** live clip and gives it all its platforms in `post_now`, campaign clips first, then queue order. It prints `null` when the live queue is empty, or when a live clip was already claimed less than an hour ago (the reason goes to stderr). On `null`: unlock and stop; log a line only if the reason isn't "live queue empty".
+3. Run steps 3 and 4 above for that one clip (browser check, campaign check, post, record, submit, heartbeat). Don't call `next-live` again in the same run: one clip per run. If the run dies part way, the next run's `next-live` gives the same clip back with the platforms still left.
+4. Close your tabs, log, `unlock`.
+
+There's no daily cap on live posts and they don't count against the nightly cap.
 
 The coordinates below are what the pages used on 2026-12-06 with the window at 1920×1032 (step 3.5). Prefer finding elements by their label (`find`, `read_page`) and take a screenshot before clicking.
 

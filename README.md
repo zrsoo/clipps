@@ -52,7 +52,7 @@ not a bot" (see Troubleshooting).
 
 | command | what it does |
 |---|---|
-| `clipbot watch` | Long-running live mode. Polls every configured channel every `watch.poll_s` (YouTube `@handle`: its `/live` page; Kick `kick:<slug>`: the Kick channel API; Twitch `twitch:<login>`: Twitch's GraphQL API) and runs one session per live stream; several channels live at once, platforms mixed, run concurrently in one process. Ctrl+C stops it cleanly and writes `run.json`. |
+| `clipbot watch` | Long-running live mode. Polls every configured channel every `watch.poll_s` (YouTube `@handle`: its `/live` page; Kick `kick:<slug>`: the Kick channel API; Twitch `twitch:<login>`: Twitch's GraphQL API) and runs one session per live stream; several channels live at once, platforms mixed, run concurrently in one process. Ctrl+C stops it cleanly and writes `run.json`. Clips that clear the bar go to the post queue's **live** queue, posted one an hour (see `docs/posting-runbook.md`, "Live runs"). |
 | `clipbot watch --video <id/url> [--no-judge] [--minutes N]` | One live session on a given live stream: a YouTube video id/URL, a Kick channel URL (`https://kick.com/<slug>`, or `kick:<slug>`), or a Twitch channel URL (`https://www.twitch.tv/<login>`, or `twitch:<login>`). Useful for testing on any busy stream. |
 | `clipbot replay <vod-url/id/file> [--start HH:MM:SS --end ...] [--speed max\|1] [--no-judge] [--no-render] [--features-png f.png]` | Runs the full pipeline on a past stream: a YouTube VOD, a Twitch VOD (`https://www.twitch.tv/videos/<id>` or `twitch:v<id>`), or a local file. The VOD and its chat replay are downloaded to `cache/` once. Nothing is released before its timestamp (no lookahead). Kick VODs are not supported yet. |
 | `clipbot eval [--vods eval/vods.txt] [--no-judge] [--out dir]` | Replays the eval set and scores recall@10 against YouTube's "most replayed" heatmap. Writes `report.md`, `metrics.json` and `contact_sheet.html` under `eval/runs/<ts>/`. |
@@ -61,6 +61,23 @@ not a bot" (see Troubleshooting).
 | `clipbot review --near-misses` | The same UI over `review/`: clips that scored just under the judge's bar (6). A 👍 queues the clip for posting, approved. Clips that clear the bar are queued automatically (see `docs/posting-runbook.md`). |
 | `clipbot render <clip.json \| <cid>.pending.json> [--judge] [--layout center_crop\|fill_blur]` | Re-renders a clip in place (for example to change the layout), or judges and then renders a deferred or over-budget candidate. |
 | `clipbot doctor [--update] [--quick] [--bench]` | Environment checks. `--update` upgrades yt-dlp; `--bench` times ASR and a render (can this computer run everything?). |
+
+### Running the watcher in the background (Windows)
+
+`scripts/install-watcher-task.ps1` registers the scheduled task `clipbot-watch` for the current user (no admin
+needed). It starts `clipbot watch` at logon through `scripts/run-watcher.ps1`, restarts it a minute after a
+failure, keeps it running on battery and never times it out. Output goes to `logs/watch.out` and
+`logs/watch.err`; each restart after an exit is logged in `logs/watch-restarts.log`, and the log of the run
+that exited is kept as `logs/watch.err.prev`. Starting the task stops any other `clipbot watch` (with its worker
+processes), so there's only ever one.
+
+- Restart (after a config or code change): `Stop-ScheduledTask clipbot-watch; Start-ScheduledTask clipbot-watch`
+- Stop until the next logon: `Stop-ScheduledTask clipbot-watch; Stop-Process -Name clipbot`. Stopping the task
+  alone leaves `clipbot watch` running; the next start replaces it, so a restart doesn't need this.
+- Turn off / on: `Disable-ScheduledTask clipbot-watch` / `Enable-ScheduledTask clipbot-watch` (turning it off
+  doesn't stop a running watcher either)
+
+Before restarting, check `logs/watch.err` that no stream is live: a restart cuts a running session short.
 
 ### Output
 
@@ -154,10 +171,14 @@ public Client-ID (the route yt-dlp and streamlink use), plus anonymous IRC chat.
   2. `secrets/` is gitignored, and clipbot never logs the cookie contents.
   3. If YouTube still blocks you, install the PO-token provider plugin for yt-dlp (`bgutil-ytdlp-pot-provider`, see the yt-dlp wiki "PO Token Guide"), or set `ingest.proxy`.
 
-  Running from a cloud or datacenter IP triggers this check far more often than a home connection.
+  Running from a cloud or datacenter IP triggers this check far more often than a home connection. On a
+  home connection it often comes and goes (one request passes, the next is checked): `watch` retries it
+  (the live check every minute, a session's stream lookup with backoff) and only asks for cookies after 10
+  live checks in a row fail. A newer yt-dlp often gets past it too (`clipbot doctor --update`; 2026.12.6
+  did on 2026-12-07).
 - **Twitch channel not picked up.** Check it with `clipbot watch --video twitch:<login> --no-judge --minutes 1`, or `clipbot doctor` (live state, rendition, VOD id). If Twitch changes its web Client-ID or starts requiring integrity tokens for playback, update yt-dlp first and see `twitch.py`.
 - **Kick channel not picked up.** Check the slug with `clipbot watch --video https://kick.com/<slug> --no-judge --minutes 1`. A 403 from `kick.com/api` means Cloudflare is blocking this IP; set `ingest.proxy`. If Kick changes its realtime API, chat goes quiet (`chat OFF` in the status line) and detection falls back to audio only.
-- **yt-dlp errors after a YouTube change.** Run `clipbot doctor --update` (upgrades yt-dlp), then bump the pin in `pyproject.toml` so `uv sync` keeps the new version. Live chat and chat replay use clipbot's own innertube client (`ingest/chat_innertube.py`); chat-downloader is only a fallback.
+- **yt-dlp errors after a YouTube change.** Run `clipbot doctor --update` (upgrades yt-dlp), then bump the pin in `pyproject.toml` and run `uv lock --upgrade-package yt-dlp`, then `uv sync --extra cuda` (plain `uv sync` uninstalls the CUDA libraries and ASR fails with "cublas64_12.dll is not found"). Live chat and chat replay use clipbot's own innertube client (`ingest/chat_innertube.py`); chat-downloader is only a fallback.
 - **No ffmpeg / wrong ffmpeg.** clipbot looks on `PATH` first, then in the WinGet links and packages folders. It needs the `subtitles` (libass), `loudnorm` and `ebur128` filters; `doctor` names any that are missing.
 - **Encoder fallback.** `render.encoder: auto` uses the first hardware encoder that passes a 1-frame probe. If a hardware encode fails mid-run, that clip is re-encoded with libx264 and a warning is logged. To force software encoding, set `render.encoder: libx264`.
 - **Judge says "not logged in" or bills an API key.** Run `claude auth status`; it should show `authMethod: claude.ai`. clipbot removes API-key variables for the `claude_code` backend and starts the SDK with `setting_sources=[]`, so no settings file can switch it to an API key.

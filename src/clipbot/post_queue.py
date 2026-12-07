@@ -12,6 +12,11 @@ How clips get in:
   approved (`sync-review`, also run by the review server after each rating). A later 👎 unapproves
   it again if nothing has been posted yet.
 - By hand: `add <clip.mp4>... [--approve]`.
+Two queues share the file (items carry `"queue": "main"` or `"live"`; the ids are shared):
+- live: clips the live watcher (`clipbot watch`) renders. Posted as they come, one clip per hourly
+  posting run (`next-live`), to every platform, with no daily cap (user, 2026-12-07).
+- main: everything else (VOD replays, eval batches, near misses, clips added by hand), posted by the
+  nightly slot C runs (`next`) under the daily cap.
 A clip's campaign is matched from its channel and video (each campaign's `channels` and optional
 `video_ids` in the queue file); a clip that matches none is posted without submitting.
 
@@ -20,14 +25,15 @@ Commands (run from the repo root):
   python scripts/post_queue.py add <clip.mp4>... [--campaign <name>] [--platforms youtube,tiktok,instagram,x] [--approve]
   python scripts/post_queue.py approve <id>...            (or --all)
   python scripts/post_queue.py sync-review                queue 👍-rated near misses from review/labels.jsonl
-  python scripts/post_queue.py next                       claim the next clip to post now, as JSON ("null" when done)
+  python scripts/post_queue.py next                       main queue: claim the next clip to post now, as JSON ("null" when done)
+  python scripts/post_queue.py next-live                  live queue: claim this hour's clip, as JSON ("null" when none is due)
   python scripts/post_queue.py record <id> <platform> <url>
   python scripts/post_queue.py submitted <id> <platform>
   python scripts/post_queue.py hold <id> <reason>         stop posting an item until someone looks at it
   python scripts/post_queue.py note <id> <text>
   python scripts/post_queue.py lock | heartbeat | unlock  one posting run at a time
 
-Priority: campaign clips are posted before clips with no campaign, whatever order they were queued in, so
+Main queue priority: campaign clips are posted before clips with no campaign, whatever order they were queued in, so
 a campaign clip queued late takes today's slots and a no-campaign clip waits for a later day instead
 (queue order inside each group). A clip claimed earlier today and only partly posted still comes first.
 
@@ -62,7 +68,9 @@ MAX_BYTES = 9_500_000  # Claude in Chrome's file_upload takes at most 10 MB
 TARGET_BYTES = 9_200_000
 AUDIO_KBPS = 128
 LOCK_MINUTES = 30  # a run lock without a heartbeat for this long is stale
-DEFAULT_SETTINGS = {"daily_cap": 3, "round2_from": "02:30"}  # 3 while the accounts are new (2026-12-06)
+DEFAULT_SETTINGS = {"daily_cap": 3, "round2_from": "02:30",  # main queue: 3 while the accounts are new (2026-12-06)
+                    "live_every_min": 60}  # live queue: one clip per hourly run
+LIVE_SLACK_MIN = 10  # a live run that fires early (scheduler jitter) still gets its hour's clip
 REVIEW_DIR = "review"
 
 
@@ -176,10 +184,17 @@ def campaign_for(q: dict, channel: str, video_id: str) -> str | None:
     return None
 
 
+def queue_of(it: dict) -> str:
+    return it.get("queue") or "main"
+
+
 def enqueue(clip: Path, *, approved: bool, origin: str, root: Path = ROOT, campaign: str | None = None,
-            platforms: list[str] | None = None) -> dict | None:
+            platforms: list[str] | None = None, queue: str = "main") -> dict | None:
     """Queue one rendered clip (makes the upload copy first). Returns the new item, or None when the
-    clip is already queued. campaign=None matches one from the clip's channel and video id."""
+    clip is already queued. campaign=None matches one from the clip's channel and video id.
+    queue: "main" (nightly runs, daily cap) or "live" (hourly runs, see the module docstring)."""
+    if queue not in ("main", "live"):
+        raise ValueError(f"unknown queue {queue!r}")
     p = Paths(root)
     src = Path(clip).resolve()
     rel = src.relative_to(p.root.resolve()).as_posix()
@@ -200,6 +215,7 @@ def enqueue(clip: Path, *, approved: bool, origin: str, root: Path = ROOT, campa
         title = src.stem
         it = {
             "id": max((it["id"] for it in q["items"]), default=0) + 1,
+            "queue": queue,
             "campaign": camp_key,
             "title": title,
             "caption": f"{title} {camp['hashtags']}" if camp else title,
@@ -290,8 +306,9 @@ def cmd_next(p: Paths, _a) -> None:
         q = load(p)
         today = date.today().isoformat()
         cap = q["settings"]["daily_cap"]
-        live = [it for it in q["items"] if it["approved"] and it["todo"] and not it["hold"]]
-        claimed = [it for it in q["items"] if it.get("claimed_on") == today]
+        live = [it for it in q["items"] if it["approved"] and it["todo"] and not it["hold"]
+                and queue_of(it) == "main"]
+        claimed = [it for it in q["items"] if it.get("claimed_on") == today and queue_of(it) == "main"]
         used = {x: sum(x in it.get("post_now", []) for it in claimed) for x in PLATFORMS}
         # a clip claimed earlier today that still has claimed platforms left comes back first
         pick = next((it for it in live if it.get("claimed_on") == today
@@ -324,11 +341,59 @@ def cmd_next(p: Paths, _a) -> None:
             pick["claimed_at"] = now()
             pick["post_now"] = ps
             save(p, q)
+    _print_claim(p, q, pick)
+
+
+def _print_claim(p: Paths, q: dict, pick: dict) -> None:
     out = dict(pick)
     out["post_now"] = [x for x in pick["post_now"] if x in pick["todo"]]
     out["campaign_info"] = q["campaigns"].get(pick["campaign"]) if pick["campaign"] else None
     out["file_abs"] = str(p.root / pick["file"])
     print(json.dumps(out, ensure_ascii=False, indent=2))
+
+
+def cmd_next_live(p: Paths, _a) -> None:
+    """This hour's live clip: one clip per run, to every platform left in its todo, no daily cap. A clip
+    claimed earlier and not finished comes back first; otherwise campaign clips first, then queue order.
+    "null" when the queue is empty or a clip was already claimed within the last hour."""
+    with locked(p):
+        q = load(p)
+        live = [it for it in q["items"] if it["approved"] and it["todo"] and not it["hold"]
+                and queue_of(it) == "live"]
+        pick = next((it for it in live if it.get("claimed_at")
+                     and set(it.get("post_now", [])) & set(it["todo"])), None)
+        if pick is None:
+            last = max((datetime.fromisoformat(it["claimed_at"]) for it in q["items"]
+                        if queue_of(it) == "live" and it.get("claimed_at")), default=None)
+            every = float(q["settings"]["live_every_min"])
+            age_min = (datetime.now(timezone.utc) - last).total_seconds() / 60 if last else None
+            pending = sorted((it for it in live if not it.get("claimed_at")), key=lambda it: not it["campaign"])
+            if not pending or (age_min is not None and age_min < every - LIVE_SLACK_MIN):
+                print("null")
+                print("live queue empty" if not pending else
+                      f"one live clip an hour: the last was claimed {age_min:.0f} min ago "
+                      f"({len(pending)} waiting)", file=sys.stderr)
+                return
+            pick = pending[0]
+            pick["claimed_on"] = date.today().isoformat()
+            pick["claimed_at"] = now()
+            pick["post_now"] = list(pick["todo"])
+            save(p, q)
+    _print_claim(p, q, pick)
+
+
+def cmd_move(p: Paths, a) -> None:
+    """Move items to the other queue (only ones nothing was posted for yet)."""
+    def fn(q):
+        for i in a.ids:
+            it = item(q, i)
+            if it["posts"]:
+                sys.exit(f"#{i} already has posts; not moved")
+            it["queue"] = a.to
+            for k in ("claimed_on", "claimed_at", "post_now"):
+                it.pop(k, None)
+            it["notes"].append(f"{now()} moved to the {a.to} queue")
+    _edit(p, fn)
 
 
 def cmd_list(p: Paths, _a) -> None:
@@ -337,7 +402,7 @@ def cmd_list(p: Paths, _a) -> None:
         unsub = [x for x, v in it["posts"].items() if not v.get("submitted_at")]
         flag = "approved" if it["approved"] else "NOT approved"
         day = it.get("claimed_on") or ""
-        print(f"#{it['id']:<3} {flag:<12} {day:<10} {state:<34} {it['title']}"
+        print(f"#{it['id']:<3} {queue_of(it):<4} {flag:<12} {day:<10} {state:<34} {it['title']}"
               + (f"  [not submitted: {','.join(unsub)}]" if unsub else ""))
 
 
@@ -420,6 +485,10 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     sub.add_parser("next")
+    sub.add_parser("next-live")
+    s = sub.add_parser("move")
+    s.add_argument("to", choices=["main", "live"])
+    s.add_argument("ids", nargs="+", type=int)
     s = sub.add_parser("add")
     s.add_argument("clips", nargs="+")
     s.add_argument("--campaign", default=None, help="campaign key from the queue file (default: matched from the clip's channel)")

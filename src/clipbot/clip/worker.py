@@ -248,9 +248,12 @@ class ClipWorker:
         from ..post_queue import enqueue
 
         try:
-            it = await asyncio.to_thread(enqueue, clip, approved=True, origin=origin)
+            # clips from a live stream go to the live queue (posted hourly, as they come); replays to the main one
+            queue = "live" if self.sess.mode == "live" else "main"
+            it = await asyncio.to_thread(enqueue, clip, approved=True, origin=origin, queue=queue)
             if it:
-                event(log, f"  post queue #{it['id']} [{it['campaign'] or 'no campaign'}]: {it['title']}", console=True)
+                event(log, f"  post queue #{it['id']} ({queue}) [{it['campaign'] or 'no campaign'}]: {it['title']}",
+                      console=True)
         except Exception as e:  # noqa: BLE001 — the clip is rendered; queueing can be redone by hand
             event(log, f"  post queue failed for {clip.name}: {e}  (queue it with scripts/post_queue.py add)",
                   console=True, level=logging.WARNING)
