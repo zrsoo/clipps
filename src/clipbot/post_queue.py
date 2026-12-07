@@ -19,6 +19,8 @@ Two queues share the file (items carry `"queue": "main"` or `"live"`; the ids ar
   nightly slot C runs (`next`) under the daily cap.
 A clip's campaign is matched from its channel and video (each campaign's `channels` and optional
 `video_ids` in the queue file); a clip that matches none is posted without submitting.
+Caption: the title, then the campaign's required hashtags, then the clip's own 2-3 hashtags (the
+judge's `hashtags`, user 2026-12-07), at most MAX_TAGS tags in all.
 
 Commands (run from the repo root):
   python scripts/post_queue.py list
@@ -31,6 +33,8 @@ Commands (run from the repo root):
   python scripts/post_queue.py submitted <id> <platform>
   python scripts/post_queue.py hold <id> <reason>         stop posting an item until someone looks at it
   python scripts/post_queue.py note <id> <text>
+  python scripts/post_queue.py tags <id> <tag>...         set a clip's own hashtags (before it's posted)
+  python scripts/post_queue.py move {main|live} <id>...   move items to the other queue (before they're posted)
   python scripts/post_queue.py lock | heartbeat | unlock  one posting run at a time
 
 Main queue priority: campaign clips are posted before clips with no campaign, whatever order they were queued in, so
@@ -184,6 +188,36 @@ def campaign_for(q: dict, channel: str, video_id: str) -> str | None:
     return None
 
 
+MAX_TAGS = 5  # campaign tags + the judge's, in one caption
+SPAM_TAGS = {"#fyp", "#foryou", "#foryoupage", "#viral", "#trending", "#funny", "#shorts", "#reels", "#xyzbca"}
+
+
+def clean_tags(tags) -> list[str]:
+    """Lowercase #tags, letters/digits only, deduped, generic reach-bait dropped."""
+    out = []
+    for t in tags if not isinstance(tags, str) else tags.split():
+        t = "#" + "".join(c for c in str(t).lower() if c.isalnum())
+        if len(t) > 1 and t not in SPAM_TAGS and t not in out:
+            out.append(t)
+    return out
+
+
+def build_caption(title: str, campaign_tags: str | None, tags: list[str]) -> str:
+    """Title, then the campaign's required tags, then the clip's own (up to MAX_TAGS in all)."""
+    req = (campaign_tags or "").split()
+    extra = [t for t in clean_tags(tags) if t.lower() not in {r.lower() for r in req}]
+    return " ".join([title, *req, *extra[:max(0, MAX_TAGS - len(req))]])
+
+
+def clip_tags(src: Path) -> list[str]:
+    """The judge's hashtags from the clip's sidecar JSON (none for older clips)."""
+    try:
+        meta = json.loads(src.with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return clean_tags((meta.get("judge") or {}).get("hashtags") or [])[:3]
+
+
 def queue_of(it: dict) -> str:
     return it.get("queue") or "main"
 
@@ -213,12 +247,14 @@ def enqueue(clip: Path, *, approved: bool, origin: str, root: Path = ROOT, campa
             return None
         camp = q["campaigns"].get(camp_key) if camp_key else None
         title = src.stem
+        tags = clip_tags(src)
         it = {
             "id": max((it["id"] for it in q["items"]), default=0) + 1,
             "queue": queue,
             "campaign": camp_key,
             "title": title,
-            "caption": f"{title} {camp['hashtags']}" if camp else title,
+            "hashtags": tags,
+            "caption": build_caption(title, camp["hashtags"] if camp else None, tags),
             "source": rel,
             "file": dst.relative_to(p.root).as_posix(),
             "origin": origin,
@@ -396,6 +432,19 @@ def cmd_move(p: Paths, a) -> None:
     _edit(p, fn)
 
 
+def cmd_tags(p: Paths, a) -> None:
+    """Set a clip's own hashtags (2-3) and rebuild its caption; only before anything of it is posted."""
+    def fn(q):
+        it = item(q, a.id)
+        if it["posts"]:
+            sys.exit(f"#{a.id} already has posts; its caption stays as posted")
+        camp = q["campaigns"].get(it["campaign"]) if it["campaign"] else None
+        it["hashtags"] = clean_tags(a.tags)
+        it["caption"] = build_caption(it["title"], camp["hashtags"] if camp else None, it["hashtags"])
+        print(f"#{a.id}: {it['caption']}")
+    _edit(p, fn)
+
+
 def cmd_list(p: Paths, _a) -> None:
     for it in load(p)["items"]:
         state = "HOLD" if it["hold"] else ("todo " + ",".join(it["todo"]) if it["todo"] else "done")
@@ -489,6 +538,9 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> None:
     s = sub.add_parser("move")
     s.add_argument("to", choices=["main", "live"])
     s.add_argument("ids", nargs="+", type=int)
+    s = sub.add_parser("tags")
+    s.add_argument("id", type=int)
+    s.add_argument("tags", nargs="+", help="e.g. ishowspeed pingpong (the # is optional)")
     s = sub.add_parser("add")
     s.add_argument("clips", nargs="+")
     s.add_argument("--campaign", default=None, help="campaign key from the queue file (default: matched from the clip's channel)")

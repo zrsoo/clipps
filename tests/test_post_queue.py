@@ -204,3 +204,22 @@ def test_move_between_queues(root, capsys):
         pq.main(["move", "live", str(b["id"])], root=root)  # already posted somewhere: stays
     q = json.loads((root / "buffer" / "post-queue.json").read_text(encoding="utf-8"))
     assert [pq.queue_of(it) for it in q["items"]] == ["live", "main"]
+
+
+def test_caption_gets_the_judges_hashtags(root, capsys):
+    p = clip(root, "Speed played ping pong 😭", "IShowSpeed", "yt1")
+    meta = json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))
+    meta["judge"]["hashtags"] = ["#IShowSpeed", "ping pong", "#fyp", "#china", "#ishowspeed", "#extra"]
+    p.with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
+    a = pq.enqueue(p, approved=True, origin="t", root=root)
+    assert a["hashtags"] == ["#ishowspeed", "#pingpong", "#china"]  # cleaned, spam dropped, 3 at most
+    assert a["caption"] == "Speed played ping pong 😭 #ishowspeed #pingpong #china"
+    b = pq.enqueue(clip(root, "Emiru won"), approved=True, origin="t", root=root)  # older clip: no judge tags
+    assert b["caption"] == "Emiru won #fortnitecreative #uefn"
+    assert pq.build_caption("t", "#a #b #c #d", ["#a", "#x", "#y"]) == "t #a #b #c #d #x"  # campaign tags win, 5 at most
+    pq.main(["tags", str(b["id"]), "emiru", "#Fortnite"], root=root)
+    q = json.loads((root / "buffer" / "post-queue.json").read_text(encoding="utf-8"))
+    assert q["items"][1]["caption"] == "Emiru won #fortnitecreative #uefn #emiru #fortnite"
+    pq.main(["record", str(a["id"]), "x", "u"], root=root)
+    with pytest.raises(SystemExit):
+        pq.main(["tags", str(a["id"]), "other"], root=root)  # posted: the caption stays as it went out

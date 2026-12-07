@@ -12,6 +12,7 @@ The user set this up and authorized it in chat on 2026-12-06: Claude uploads que
 
 - **Queue:** `buffer/post-queue.json`. Read and change it **only** through `python scripts/post_queue.py` (`list`, `sync-review`, `next`, `next-live`, `record`, `submitted`, `hold`, `note`, `lock`, `heartbeat`, `unlock`). Run every command from the repo root, `C:\hustle\clipps`.
 - **Batches:** `next` decides what to post. It claims one clip at a time and prints it as JSON, or prints `null` when this run's batch is done (the reason goes to stderr). The JSON's `post_now` lists the platforms to post this clip to now; post to **only** those. Other platforms left in `todo` have hit today's cap of `settings.daily_cap` (3) posts per platform and wait for a later day. Before 02:30 `next` stops once about half of today's posts are handed out; from 02:30 on it hands out the rest. A clip claimed earlier today and not finished comes back first. So a run just calls `next` until it prints `null`. If the first run is still going at 02:30 it simply carries on into the second half, and the 02:45 run finds the lock and stops.
+- **Captions:** an item's `caption` is its title, then the campaign's required hashtags, then the clip's own 2–3 (`hashtags`, picked by the judge; set by hand with `tags <id> <tag>...` before it's posted). Post it as given.
 - **Upload copies:** `buffer/upload/<campaign>/<title>.mp4` (`buffer/upload/no-campaign/` for clips without one), all under 10 MB (the browser extension's upload limit). The `next` output gives the absolute path as `file_abs`.
 - **Run log:** append to `logs/posting-runs.md` (create it if missing) one line per clip: local time, item id and title, each platform's link and whether it was submitted, and any problem. End the run with one line saying how many clips it posted and why it stopped.
 - **How clips get in.** Runs never approve anything; these do:
@@ -71,7 +72,7 @@ The coordinates below are what the pages used on 2026-12-06 with the window at 1
 Upload first (draft):
 
 1. Open `https://studio.youtube.com/channel/UCIyUw_TI0onqOqKc6D2Tq9Q/videos/upload?d=ud`. Upload `file_abs` to the dialog's hidden file input (`find` "hidden file input in upload dialog", then `file_upload`).
-2. The title fills in from the filename; check it matches the item's `title`. Set the description to the campaign's `hashtags` (`#fortnitecreative #uefn`). If a hashtag suggestion popup opens, type a space to close it; don't press Escape, which can close the whole dialog.
+2. The title fills in from the filename; check it matches the item's `title`. Set the description to the hashtags at the end of the item's `caption` (everything after the title: the campaign's tags, then the clip's own, e.g. `#fortnitecreative #uefn #emiru #fortnite`). If a hashtag suggestion popup opens, type a space to close it; don't press Escape, which can close the whole dialog.
 3. Select "Nu, nu este destinat copiilor" (not made for kids). Click Înainte (Next, around (1127,708)) three times, select **Public**.
 4. Close the dialog with its X (around (1140,63)). It saves as a draft ("Schiță"). Don't publish yet: the copyright check ("Se verifică X%") takes about 5–8 minutes.
 
@@ -87,7 +88,7 @@ Publish (after the other platforms):
 ### TikTok (@theclipsterr4)
 
 1. Open `https://www.tiktok.com/tiktokstudio/upload`. Upload `file_abs` to the page's file input. If a "New editing features added" tip appears, click **Got it**.
-2. The description fills in from the filename. Click at the end of it (around (900,283)), press ctrl+End and type ` #fortnitecreative ` then `#uefn ` (the trailing space closes the hashtag suggestion). Check the description is the item's `caption`.
+2. The description fills in from the filename. Click at the end of it (around (900,283)), press ctrl+End and type each hashtag at the end of the item's `caption` (everything after the title), one at a time with a space before and after (` #ishowspeed ` then `#china `: the trailing space closes the hashtag suggestion). Check the description is the item's `caption`.
 3. Scroll down, click **Post** (around (333,655)), then **Post now** in the "Continue to post?" dialog.
 4. Open `https://www.tiktok.com/tiktokstudio/content`. The new post shows "Only me / content under review" for about a minute, then Everyone. Get the link with `javascript_tool` from the newest `a[href*="/video/"]` and `record` it.
 5. **Submit through the picker card**, not the link: Content Rewards can't read a fresh TikTok link ("couldn't read that from the platform"). In the Submit dialog, pick the post's card. If the card isn't there yet, wait a minute and reopen the dialog.

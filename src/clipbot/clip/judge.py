@@ -46,6 +46,9 @@ class ClipDecision(BaseModel):
     end_s: float
     peak_s: float
     title: str = Field(description="<= 70 chars posting title in meme lingo, names the streamer, no hashtags, no clickbait lies")
+    hashtags: list[str] = Field(default_factory=list,
+                                description="2-3 lowercase hashtags: the streamer's fan tag first, then 1-2 for what happens; "
+                                            "no generic tags (#fyp, #viral)")
     hook_text: str = Field(description="<= 32 chars, punchy, uppercase-friendly")
     layout: Layout
     duplicate_of_recent: bool
