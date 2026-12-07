@@ -34,7 +34,7 @@ Batch 1 clips #15–#23 aren't queued for Instagram. To post one there later, ad
 - a shirtless fan ran through security at Speed 😭: platform guideline risk.
 - Speed told the tweaking fan to PUT SOME PANTS ON 💀: platform guideline risk.
 
-**Creator Cup goals (`EmzR_UZI5tQ`), the next batch.** Post a few at a time, since they look alike:
+**Creator Cup goals (`EmzR_UZI5tQ`): don't post.** On 2026-12-07 YouTube blocked the Creator Cup match/trophy clips (#15, #17) for copyright, so the user took the match footage out of the queue (#15, #17, #20 held). Clips from the same VOD away from the match (#14 cockatoo, #18 bike) passed YouTube's check.
 - they scored on Team Speed off the SIDE of the boot 💀
 - Speed with the ASSIST？？ Marlon ties it 2-2 🔥
 - Team Speed went up 3-2 off pure chaos in the box 😤
