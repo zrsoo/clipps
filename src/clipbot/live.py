@@ -336,6 +336,10 @@ class Watcher:
         self.shared = SharedResources(s)
         self._kick_ids: dict[str, int] = {}  # kick:<slug> → livestream id of its current/last session
         self._twitch_ids: dict[str, str] = {}  # twitch:<login> → stream id of its current/last session
+        self._botchecks: dict[str, int] = {}  # @handle → YouTube bot-checks in a row
+        self._yt_vids: dict[str, str] = {}  # @handle → video id of its current/last session
+        self._yt_started: dict[str, float] = {}  # video id → when its last session started
+        self._yt_unverified_runs: dict[str, int] = {}  # video id → sessions started on a bot-checked live check
 
     async def poll_channel(self, handle: str) -> None:
         slug = kick_slug(handle)
@@ -410,22 +414,50 @@ class Watcher:
         opts = ydl_opts(ck, s.ingest.proxy)
         loop = asyncio.get_running_loop()
         while not self.stop.is_set():
+            cur = self.sessions.get(self._yt_vids.get(handle, ""))
+            if cur is not None and not cur.done():
+                # Its stream is being clipped: don't ask YouTube again until the session ends. Every extra
+                # request raises the odds of the bot-check, which would also block the session's re-resolves.
+                await _wait(self.stop, s.watch.poll_s)
+                continue
             try:
                 r = await loop.run_in_executor(None, channel_live_video, handle, opts)
             except BotCheckError:
-                event(log, f"{handle}: YouTube bot-check. Export cookies to {s.ingest.cookies_file} "
-                           "(see README) — retrying in 5 min", console=True, level=logging.ERROR)
-                await _wait(self.stop, 300)
+                # Often intermittent (one request passes, the next is checked): retry at the normal pace and
+                # only shout about it once it has lasted a while.
+                self._botchecks[handle] = self._botchecks.get(handle, 0) + 1
+                n = self._botchecks[handle]
+                event(log, f"{handle}: YouTube bot-check #{n}"
+                           + (f". Export cookies to {s.ingest.cookies_file} (see README)" if n >= 10 else "")
+                           + " — retrying in 60s", console=n in (1, 10) or n % 30 == 0,
+                      level=logging.ERROR if n >= 10 else logging.INFO)
+                await _wait(self.stop, 60)
                 continue
             except Exception as e:  # noqa: BLE001
                 event(log, f"{handle}: live check failed: {type(e).__name__}: {str(e)[:200]}", level=logging.WARNING)
                 r = None
+            self._botchecks.pop(handle, None)
             if r:
                 vid, info = r
                 t = self.sessions.get(vid)
-                if t is None or t.done():
+                if not info.get("_unverified"):
+                    self._yt_unverified_runs.pop(vid, None)
+                # Unverified (bot-checked) restarts back off 5, 10, 20, 30 min: each attempt is more requests,
+                # which keeps the bot-check going.
+                n = self._yt_unverified_runs.get(vid, 0)
+                hold = min(300.0 * 2 ** max(n - 1, 0), 1800.0)
+                # counted from the session's start, which spends up to session_end_grace_s retrying the bot-check
+                recent = time.time() - self._yt_started.get(vid, 0.0) < hold + s.watch.session_end_grace_s
+                if info.get("_unverified") and t is not None and recent:
+                    pass  # unverified id whose session just ended: wait, or for a verified check
+                elif t is None or t.done():
                     title = info.get("title") or info.get("fulltitle") or ""
-                    event(log, f"{handle} is LIVE: {vid} \"{title}\"", console=True)
+                    event(log, f"{handle} is LIVE: {vid} \"{title}\""
+                               + (" (unverified: YouTube bot-check)" if info.get("_unverified") else ""), console=True)
+                    self._yt_vids[handle] = vid
+                    self._yt_started[vid] = time.time()
+                    if info.get("_unverified"):
+                        self._yt_unverified_runs[vid] = n + 1
                     self._start(vid, LiveSession(s, vid, handle, title, shared=self.shared))
             await _wait(self.stop, s.watch.poll_s)
 

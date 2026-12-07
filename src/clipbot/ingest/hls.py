@@ -139,7 +139,18 @@ class LiveHlsSource:
         info = extract(f"https://www.youtube.com/watch?v={self.video_id}", ydl_opts(self.cookies, self.proxy))
         if info.get("live_status") not in ("is_live", "post_live", None):
             raise StreamEnded(f"live_status={info.get('live_status')}")
-        f, a = pick_hls_formats(info.get("formats") or [], self.max_height)
+        formats = info.get("formats") or []
+        avoid = getattr(self, "avoid_formats", set())
+        if avoid:  # an audio playlist that stopped advancing: another audio track, or a muxed format
+            formats = [x for x in formats if str(x.get("format_id")) not in avoid]
+        f, a = pick_hls_formats(formats, self.max_height)
+        if avoid and f is not None and a is None and f.get("acodec") in (None, "none"):
+            muxed = [x for x in formats if str(x.get("protocol", "")).startswith("m3u8") and x.get("url")
+                     and x.get("vcodec") not in (None, "none") and x.get("acodec") not in (None, "none")]
+            if muxed:  # no other audio track: a muxed format of any height beats video without sound
+                f = max(muxed, key=lambda x: ((x.get("height") or 0) <= self.max_height, x.get("height") or 0))
+        self.audio_fid = str(a.get("format_id")) if a else None
+        self._landed_wall = time.time()
         if not f:
             raise StreamEnded("no HLS format (stream over or not live)")
         self.url = f["url"]
@@ -188,8 +199,13 @@ class LiveHlsSource:
                     self.stats.playlist_errors += 1
                     event(log, f"live HLS {self.video_id}: playlist {e} → re-resolve", level=logging.WARNING)
                     self.url = None
-                except BotCheckError:
-                    raise
+                except BotCheckError as e:  # YouTube asks for this intermittently: retry, give up like any failure
+                    self.stats.playlist_errors += 1
+                    event(log, f"live HLS {self.video_id}: YouTube bot-check (retry in {delay:.0f}s)",
+                          level=logging.WARNING)
+                    self.url = None
+                    if fail_since and time.time() - fail_since > self.give_up_s:
+                        raise BotCheckError(str(e)) from e
                 except Exception as e:  # noqa: BLE001  network, parse, yt-dlp hiccups
                     self.stats.playlist_errors += 1
                     event(log, f"live HLS {self.video_id}: {type(e).__name__}: {str(e)[:200]} "
@@ -262,11 +278,13 @@ class LiveHlsSource:
                 event(log, f"live HLS {self.video_id}: gap of {seq - self.last_seq - 1} segments "
                            f"({miss:.1f}s) after seq {self.last_seq}", console=True, level=logging.WARNING)
             if amap is not None and seq not in amap:
+                self._audio_behind = (seq, max(amap) if amap else None)
                 break  # audio playlist not there yet: next poll
             if self._skip_segment(sg):  # not content (ad): consumed without a network gap; the ring buffer
                 self.stats.skipped_segments += 1  # sees the PDT jump to the next stored segment
                 self.stats.skipped_s += dur
                 self.last_seq = seq
+                self._landed_wall = time.time()
                 continue
             data = await self._download(client, sg.absolute_uri)
             adata = await self._download(client, amap[seq].absolute_uri) if amap is not None and data else None
@@ -293,6 +311,8 @@ class LiveHlsSource:
             self.stats.bytes += len(data)
             self.stats.latencies.append(fetched - pdt_utc)
             self.last_seq = seq
+            self._landed_wall = fetched
+            self._audio_behind = None
             self.last_end_utc = pdt_utc + dur
             self.head_utc = self.last_end_utc
             prev_pdt_end = self.last_end_utc
@@ -301,7 +321,33 @@ class LiveHlsSource:
             if asyncio.iscoroutine(res):
                 await res
             n += 1
+        self._check_stuck(seq0 + len(pl.segments) - 1 if pl.segments else None, n)
         return n
+
+    STUCK_S = 30.0  # the playlist moves on but no segment lands for this long: re-resolve
+
+    def _check_stuck(self, newest_seq: int | None, landed: int) -> None:
+        """The video playlist keeps advancing while nothing lands: every segment fails (YouTube answering the
+        old segment URLs with 403) or the separate audio playlist stopped advancing (seen 2026-12-07: video
+        went on, audio 234 stayed at one sequence). Re-resolve for fresh URLs; if the audio was behind, avoid
+        that audio format from now on (another audio track, or a muxed format)."""
+        now = time.time()
+        if landed or newest_seq is None or (self.last_seq is not None and newest_seq <= self.last_seq + 2):
+            return
+        since = getattr(self, "_landed_wall", None)
+        if since is None:
+            self._landed_wall = now
+            return
+        if now - since <= self.STUCK_S:
+            return
+        self._landed_wall = now
+        behind = getattr(self, "_audio_behind", None)
+        why = f"no segment landed for {self.STUCK_S:.0f}s (video at seq {newest_seq}, last stored {self.last_seq}"
+        if behind and getattr(self, "audio_fid", None):
+            self.avoid_formats = getattr(self, "avoid_formats", set()) | {self.audio_fid}
+            why += f"; audio {self.audio_fid} stuck at seq {behind[1]}, avoiding it"
+        event(log, f"live HLS {self.video_id}: {why})", console=True, level=logging.WARNING)
+        raise _Expired(why + ")")
 
     def _skip_segment(self, sg) -> bool:
         """True for playlist segments that are not stream content (subclasses: ads)."""
