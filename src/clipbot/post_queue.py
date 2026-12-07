@@ -58,6 +58,11 @@ paused platform; it stays in each clip's todo, and the clip still posts everywhe
 `unpause`, live clips that only miss the paused platform drain like a backlog, one per live_every_min,
 so a catch-up doesn't post a burst (5 Instagram Reels in 20 min got the account a bot check).
 
+Minimum gap per platform (settings.min_gap_min, default Instagram 30 min, user 2026-12-08): a platform
+gets at most one post per gap, counted from its last post or hand-out. Inside the gap it's left out of
+post_now like a paused one; next-live then catches the missed posts up one per gap, newest first,
+without holding up the hourly backlog.
+
 Files (gitignored): buffer/post-queue.json, buffer/upload/<campaign>/<clip name>.mp4.
 """
 from __future__ import annotations
@@ -85,7 +90,8 @@ LOCK_MINUTES = 30  # a run lock without a heartbeat for this long is stale
 DEFAULT_SETTINGS = {"daily_cap": 3, "round2_from": "02:30",  # main queue: 3 while the accounts are new (2026-12-06)
                     "live_fresh_min": 120,  # live queue: a clip this new posts on the next run...
                     "live_every_min": 60,  # ...an older one (a backlog) at most one an hour
-                    "paused": []}  # platforms nothing gets posted to for now (pause/unpause)
+                    "paused": [],  # platforms nothing gets posted to for now (pause/unpause)
+                    "min_gap_min": {"instagram": 30}}  # at most one post per this many minutes, per platform
 LIVE_SLACK_MIN = 0  # live runs fire every few minutes now, so the backlog needs no early-fire slack
 REVIEW_DIR = "review"
 
@@ -372,20 +378,23 @@ def cmd_next(p: Paths, _a) -> None:
         q = load(p)
         today = date.today().isoformat()
         cap = q["settings"]["daily_cap"]
-        live = [it for it in q["items"] if it["approved"] and open_todo(q, it) and not it["hold"]
+        cool = cooling(q)
+        live = [it for it in q["items"] if it["approved"] and open_todo(q, it, cool) and not it["hold"]
                 and queue_of(it) == "main"]
         claimed = [it for it in q["items"] if it.get("claimed_on") == today and queue_of(it) == "main"]
         used = {x: sum(x in it.get("post_now", []) for it in claimed) for x in PLATFORMS}
         # a clip claimed earlier today that still has claimed platforms left comes back first
         pick = next((it for it in live if it.get("claimed_on") == today
-                     and set(it.get("post_now", [])) & set(open_todo(q, it))), None)
-        if pick is None:
+                     and set(it.get("post_now", [])) & set(open_todo(q, it, cool))), None)
+        if pick is not None:
+            ps = [x for x in pick["post_now"] if x in open_todo(q, pick, cool)]
+        else:
             # campaign clips first (they pay), then the rest; queue order inside each group
             pending = sorted((it for it in live if it.get("claimed_on") != today), key=lambda it: not it["campaign"])
             room = dict(used)
             plan = []  # (clip, platforms it would get today), in posting order
             for it in pending:
-                ps = [x for x in open_todo(q, it) if room[x] < cap]
+                ps = [x for x in open_todo(q, it, cool) if room[x] < cap]
                 if ps:
                     plan.append((it, ps))
                     for x in ps:
@@ -399,6 +408,8 @@ def cmd_next(p: Paths, _a) -> None:
                 why = ("round 1 done ({}/{} posts); the rest is for round 2".format(done, limit) if plan else
                        "daily cap of {} reached on {}; nothing else to post today".format(cap, ", ".join(capped))
                        if capped and pending else "no approved clips left to post")
+                if cool:
+                    why += f"; still inside the minimum gap: {', '.join(sorted(cool))}"
                 print("null")
                 print(why, file=sys.stderr)
                 return
@@ -406,18 +417,48 @@ def cmd_next(p: Paths, _a) -> None:
             pick["claimed_on"] = today
             pick["claimed_at"] = now()
             pick["post_now"] = ps
-            save(p, q)
+        _stamp(q, ps)
+        save(p, q)
+    pick["_hand_out"] = ps
     _print_claim(p, q, pick)
 
 
-def open_todo(q: dict, it: dict) -> list[str]:
-    """The item's todo minus the paused platforms."""
-    return [x for x in it["todo"] if x not in q["settings"]["paused"]]
+def _last_post(q: dict, platform: str) -> datetime | None:
+    """When a post to the platform last went out or was handed to a run (whichever is later)."""
+    times = [it["posts"][platform]["posted_at"] for it in q["items"] if platform in it["posts"]]
+    times += [q.get("platform_claims", {}).get(platform)]
+    times = [datetime.fromisoformat(t) for t in times if t]
+    return max(times, default=None)
+
+
+def cooling(q: dict) -> set[str]:
+    """Platforms still inside their settings.min_gap_min since their last post (user, 2026-12-08:
+    Instagram at most one Reel per 30 min, after two bot checks in one day)."""
+    out = set()
+    for x, gap in q["settings"]["min_gap_min"].items():
+        last = _last_post(q, x)
+        if last and (datetime.now(timezone.utc) - last).total_seconds() / 60 < float(gap):
+            out.add(x)
+    return out
+
+
+def open_todo(q: dict, it: dict, cool: set[str] | None = None) -> list[str]:
+    """The item's todo minus the paused platforms and the ones still inside their minimum gap."""
+    cool = cooling(q) if cool is None else cool
+    return [x for x in it["todo"] if x not in q["settings"]["paused"] and x not in cool]
+
+
+def _stamp(q: dict, platforms: list[str]) -> None:
+    """Record that these platforms were just handed to a run (the minimum gap counts from here)."""
+    claims = q.setdefault("platform_claims", {})
+    for x in platforms:
+        claims[x] = now()
 
 
 def _print_claim(p: Paths, q: dict, pick: dict) -> None:
     out = dict(pick)
-    out["post_now"] = [x for x in pick["post_now"] if x in open_todo(q, pick)]
+    out["post_now"] = pick.get("_hand_out") or [x for x in pick["post_now"] if x in pick["todo"]]
+    out.pop("_hand_out", None)
     out["campaign_info"] = q["campaigns"].get(pick["campaign"]) if pick["campaign"] else None
     out["file_abs"] = str(p.root / pick["file"])
     print(json.dumps(out, ensure_ascii=False, indent=2))
@@ -436,13 +477,17 @@ def cmd_next_live(p: Paths, _a) -> None:
     "null" when nothing is due (the reason goes to stderr)."""
     with locked(p):
         q = load(p)
-        live = [it for it in q["items"] if it["approved"] and open_todo(q, it) and not it["hold"]
+        cool = cooling(q)
+        todo = {id(it): open_todo(q, it, cool) for it in q["items"]}
+        live = [it for it in q["items"] if it["approved"] and todo[id(it)] and not it["hold"]
                 and queue_of(it) == "live"]
         # a run that stopped partway (its claimed platforms aren't all posted) comes back first
         resumable = [it for it in live if it.get("claimed_at")
-                     and set(it.get("post_now", [])) & set(open_todo(q, it))]
+                     and set(it.get("post_now", [])) & set(todo[id(it)])]
         pick = resumable[0] if resumable else None
-        if pick is None:
+        if pick is not None:
+            hand_out = [x for x in pick["post_now"] if x in todo[id(pick)]]
+        else:
             last = max((datetime.fromisoformat(it["claimed_at"]) for it in q["items"]
                         if queue_of(it) == "live" and it.get("claimed_at")), default=None)
             every = float(q["settings"]["live_every_min"])
@@ -451,19 +496,37 @@ def cmd_next_live(p: Paths, _a) -> None:
             pending = sorted((it for it in live if it not in resumable), key=lambda it: not it["campaign"])
             fresh_min = float(q["settings"]["live_fresh_min"])
             fresh = [it for it in pending if not it.get("claimed_at") and _age_min(it["added"]) < fresh_min]
+            # clips already out elsewhere that only miss a gap-limited platform: newest first, one per gap,
+            # outside the hourly backlog
+            gapped = set(q["settings"]["min_gap_min"])
+            catch_up = sorted((it for it in pending if it.get("claimed_at") and set(todo[id(it)]) & gapped),
+                              key=lambda it: it["claimed_at"], reverse=True)
+            catching_up = not fresh and bool(catch_up)
             if fresh:
-                pending = fresh
+                pick = fresh[0]
+            elif catching_up:
+                pick = catch_up[0]
             elif not pending or (age_min is not None and age_min < every - LIVE_SLACK_MIN):
                 print("null")
-                print("live queue empty" if not pending else
-                      f"backlog: one live clip an hour, the last was claimed {age_min:.0f} min ago "
-                      f"({len(pending)} waiting)", file=sys.stderr)
+                why = ("live queue empty" if not pending else
+                       f"backlog: one live clip an hour, the last was claimed {age_min:.0f} min ago "
+                       f"({len(pending)} waiting)")
+                if cool:
+                    why += f"; still inside the minimum gap: {', '.join(sorted(cool))}"
+                print(why, file=sys.stderr)
                 return
-            pick = pending[0]
-            pick["claimed_on"] = date.today().isoformat()
-            pick["claimed_at"] = now()
-            pick["post_now"] = open_todo(q, pick)
-            save(p, q)
+            else:
+                pick = pending[0]
+            hand_out = todo[id(pick)]
+            if catching_up:  # keep claimed_at: a catch-up post doesn't hold up the hourly backlog
+                pick["post_now"] = sorted(set(pick.get("post_now", [])) | set(hand_out), key=PLATFORMS.index)
+            else:
+                pick["claimed_on"] = date.today().isoformat()
+                pick["claimed_at"] = now()
+                pick["post_now"] = hand_out
+        _stamp(q, hand_out)
+        save(p, q)
+    pick["_hand_out"] = hand_out
     _print_claim(p, q, pick)
 
 

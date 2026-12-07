@@ -15,7 +15,7 @@ CAMPAIGNS = {
 @pytest.fixture
 def root(tmp_path):
     (tmp_path / "buffer").mkdir()
-    (tmp_path / "buffer" / "post-queue.json").write_text(json.dumps({"campaigns": CAMPAIGNS, "items": [], "settings": {"daily_cap": 10}}),
+    (tmp_path / "buffer" / "post-queue.json").write_text(json.dumps({"campaigns": CAMPAIGNS, "items": [], "settings": {"daily_cap": 10, "min_gap_min": {}}}),
                                                          encoding="utf-8")
     return tmp_path
 
@@ -308,3 +308,51 @@ def test_release_lifts_a_hold(root, monkeypatch, capsys):
     assert _next_live(root, capsys)[0]["id"] == a["id"]
     with pytest.raises(SystemExit):
         pq.main(["release", str(a["id"])], root=root)
+
+
+def _set(root, **kw):
+    f = root / "buffer" / "post-queue.json"
+    q = json.loads(f.read_text(encoding="utf-8"))
+    q["settings"].update(kw)
+    f.write_text(json.dumps(q), encoding="utf-8")
+
+
+def test_instagram_gets_one_post_per_gap(root, monkeypatch, capsys):
+    """Fresh clips post everywhere at once except Instagram, which takes at most one per 30 min;
+    the Reels left over catch up newest first, outside the hourly backlog."""
+    _set(root, min_gap_min={"instagram": 30})
+    at(monkeypatch, 2026, 12, 8, 1, 0)
+    clips = [pq.enqueue(clip(root, f"live{i}", "rampagejackson", "kick-1"), approved=True, origin="t", root=root,
+                        queue="live") for i in range(3)]
+    got = []
+    for mm in (0, 7, 14):  # a burst: all three go now
+        at(monkeypatch, 2026, 12, 8, 1, mm)
+        it, _ = _next_live(root, capsys)
+        got.append(it["post_now"])
+        for x in it["post_now"]:
+            pq.main(["record", str(it["id"]), x, "u"], root=root)
+    assert got == [pq.PLATFORMS, ["youtube", "tiktok", "x"], ["youtube", "tiktok", "x"]]
+    at(monkeypatch, 2026, 12, 8, 1, 25)
+    it, why = _next_live(root, capsys)
+    assert it is None and "minimum gap: instagram" in why
+    at(monkeypatch, 2026, 12, 8, 1, 31)  # 31 min after the first Reel: the newest leftover catches up
+    it, _ = _next_live(root, capsys)
+    assert it["id"] == clips[2]["id"] and it["post_now"] == ["instagram"]
+    pq.main(["record", str(it["id"]), "instagram", "u"], root=root)
+    at(monkeypatch, 2026, 12, 8, 1, 45)
+    assert _next_live(root, capsys)[0] is None
+    at(monkeypatch, 2026, 12, 8, 2, 2)
+    it, _ = _next_live(root, capsys)
+    assert it["id"] == clips[1]["id"] and it["post_now"] == ["instagram"]
+
+
+def test_nightly_run_keeps_the_instagram_gap(root, monkeypatch, capsys):
+    _set(root, min_gap_min={"instagram": 30})
+    at(monkeypatch, 2026, 12, 8, 1, 0)
+    a, b = (pq.enqueue(clip(root, t), approved=True, origin="t", root=root, platforms=["instagram"]) for t in "ab")
+    at(monkeypatch, 2026, 12, 8, 2, 50)
+    per, why = run_round(root, capsys)
+    assert per["instagram"] == 1 and "minimum gap: instagram" in why
+    at(monkeypatch, 2026, 12, 8, 3, 25)
+    per, _ = run_round(root, capsys)
+    assert per["instagram"] == 1
