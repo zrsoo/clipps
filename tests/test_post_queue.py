@@ -261,3 +261,50 @@ def test_main_queue_is_only_for_campaign_vod_clips(root):
     live_flag = pq.enqueue(clip(root, "e3"), approved=True, origin="t", root=root, queue=None, live=True)
     assert [vod_camp["queue"], live_camp["queue"], vod_none["queue"], old_none["queue"], live_flag["queue"]] == \
         ["main", "live", "live", "live", "live"]
+
+
+def test_paused_platform_is_skipped_then_drains_hourly(root, monkeypatch, capsys):
+    """A paused platform (a bot check) stays in todo but nothing is posted there; the clip still posts
+    everywhere else. After unpause the leftovers drain one an hour, not in a burst."""
+    at(monkeypatch, 2026, 12, 7, 20, 0)
+    pq.main(["pause", "instagram"], root=root)
+    capsys.readouterr()
+    clips = [pq.enqueue(clip(root, f"live{i}", "IShowSpeed", "yt1"), approved=True, origin="t", root=root, queue="live")
+             for i in range(2)]
+    ig_only = pq.enqueue(clip(root, "emiru ig", "emiru"), approved=True, origin="t", root=root,
+                         queue="main", platforms=["instagram"])
+    at(monkeypatch, 2026, 12, 7, 20, 5)
+    for c in clips:  # fresh: both go now, without Instagram
+        it, _ = _next_live(root, capsys)
+        assert it["id"] == c["id"] and it["post_now"] == ["youtube", "tiktok", "x"]
+        for x in it["post_now"]:
+            pq.main(["record", str(it["id"]), x, "u"], root=root)
+    assert _next_live(root, capsys)[1] == "live queue empty\n"
+    at(monkeypatch, 2026, 12, 8, 2, 50)
+    pq.main(["next"], root=root)
+    assert capsys.readouterr().out.strip() == "null"  # the Instagram-only main clip waits too
+    pq.main(["list"], root=root)
+    assert capsys.readouterr().out.startswith("PAUSED: instagram")
+    at(monkeypatch, 2026, 12, 8, 9, 0)
+    pq.main(["unpause", "instagram"], root=root)
+    capsys.readouterr()
+    it, _ = _next_live(root, capsys)
+    assert it["id"] == clips[0]["id"] and it["post_now"] == ["instagram"]
+    pq.main(["record", str(it["id"]), "instagram", "u"], root=root)
+    got, why = _next_live(root, capsys)
+    assert got is None and "one live clip an hour" in why  # no burst
+    at(monkeypatch, 2026, 12, 8, 10, 0)
+    assert _next_live(root, capsys)[0]["id"] == clips[1]["id"]
+    pq.main(["next"], root=root)
+    assert json.loads(capsys.readouterr().out)["id"] == ig_only["id"]
+
+
+def test_release_lifts_a_hold(root, monkeypatch, capsys):
+    at(monkeypatch, 2026, 12, 7, 20, 0)
+    a = pq.enqueue(clip(root, "a", "IShowSpeed", "yt1"), approved=True, origin="t", root=root, queue="live")
+    pq.main(["hold", str(a["id"]), "bot check"], root=root)
+    assert _next_live(root, capsys)[0] is None
+    pq.main(["release", str(a["id"])], root=root)
+    assert _next_live(root, capsys)[0]["id"] == a["id"]
+    with pytest.raises(SystemExit):
+        pq.main(["release", str(a["id"])], root=root)

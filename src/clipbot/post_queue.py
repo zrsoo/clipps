@@ -38,6 +38,8 @@ Commands (run from the repo root):
   python scripts/post_queue.py note <id> <text>
   python scripts/post_queue.py tags <id> <tag>...         set a clip's own hashtags (before it's posted)
   python scripts/post_queue.py move {main|live} <id>...   move items to the other queue (before they're posted)
+  python scripts/post_queue.py pause|unpause <platform>    stop/restart posting to one platform (e.g. a bot check)
+  python scripts/post_queue.py release <id>               lift an item's hold
   python scripts/post_queue.py lock | heartbeat | unlock  one posting run at a time
 
 Main queue priority: campaign clips are posted before clips with no campaign, whatever order they were queued in, so
@@ -50,6 +52,11 @@ a clip together with `post_now`: the platforms from its todo that still have roo
 without room stay in todo for a later day. Before settings.round2_from (default 02:30) `next` stops
 once half of today's posts (rounded up) are claimed, so the work splits across the two rounds; from
 round2_from on it hands out the rest. A clip claimed today but not finished comes back first.
+
+Paused platforms (settings.paused, user 2026-12-07): `next` and `next-live` hand out no posts for a
+paused platform; it stays in each clip's todo, and the clip still posts everywhere else. After
+`unpause`, live clips that only miss the paused platform drain like a backlog, one per live_every_min,
+so a catch-up doesn't post a burst (5 Instagram Reels in 20 min got the account a bot check).
 
 Files (gitignored): buffer/post-queue.json, buffer/upload/<campaign>/<clip name>.mp4.
 """
@@ -77,7 +84,8 @@ AUDIO_KBPS = 128
 LOCK_MINUTES = 30  # a run lock without a heartbeat for this long is stale
 DEFAULT_SETTINGS = {"daily_cap": 3, "round2_from": "02:30",  # main queue: 3 while the accounts are new (2026-12-06)
                     "live_fresh_min": 120,  # live queue: a clip this new posts on the next run...
-                    "live_every_min": 60}  # ...an older one (a backlog) at most one an hour
+                    "live_every_min": 60,  # ...an older one (a backlog) at most one an hour
+                    "paused": []}  # platforms nothing gets posted to for now (pause/unpause)
 LIVE_SLACK_MIN = 0  # live runs fire every few minutes now, so the backlog needs no early-fire slack
 REVIEW_DIR = "review"
 
@@ -364,20 +372,20 @@ def cmd_next(p: Paths, _a) -> None:
         q = load(p)
         today = date.today().isoformat()
         cap = q["settings"]["daily_cap"]
-        live = [it for it in q["items"] if it["approved"] and it["todo"] and not it["hold"]
+        live = [it for it in q["items"] if it["approved"] and open_todo(q, it) and not it["hold"]
                 and queue_of(it) == "main"]
         claimed = [it for it in q["items"] if it.get("claimed_on") == today and queue_of(it) == "main"]
         used = {x: sum(x in it.get("post_now", []) for it in claimed) for x in PLATFORMS}
         # a clip claimed earlier today that still has claimed platforms left comes back first
         pick = next((it for it in live if it.get("claimed_on") == today
-                     and set(it.get("post_now", [])) & set(it["todo"])), None)
+                     and set(it.get("post_now", [])) & set(open_todo(q, it))), None)
         if pick is None:
             # campaign clips first (they pay), then the rest; queue order inside each group
             pending = sorted((it for it in live if it.get("claimed_on") != today), key=lambda it: not it["campaign"])
             room = dict(used)
             plan = []  # (clip, platforms it would get today), in posting order
             for it in pending:
-                ps = [x for x in it["todo"] if room[x] < cap]
+                ps = [x for x in open_todo(q, it) if room[x] < cap]
                 if ps:
                     plan.append((it, ps))
                     for x in ps:
@@ -402,9 +410,14 @@ def cmd_next(p: Paths, _a) -> None:
     _print_claim(p, q, pick)
 
 
+def open_todo(q: dict, it: dict) -> list[str]:
+    """The item's todo minus the paused platforms."""
+    return [x for x in it["todo"] if x not in q["settings"]["paused"]]
+
+
 def _print_claim(p: Paths, q: dict, pick: dict) -> None:
     out = dict(pick)
-    out["post_now"] = [x for x in pick["post_now"] if x in pick["todo"]]
+    out["post_now"] = [x for x in pick["post_now"] if x in open_todo(q, pick)]
     out["campaign_info"] = q["campaigns"].get(pick["campaign"]) if pick["campaign"] else None
     out["file_abs"] = str(p.root / pick["file"])
     print(json.dumps(out, ensure_ascii=False, indent=2))
@@ -423,18 +436,21 @@ def cmd_next_live(p: Paths, _a) -> None:
     "null" when nothing is due (the reason goes to stderr)."""
     with locked(p):
         q = load(p)
-        live = [it for it in q["items"] if it["approved"] and it["todo"] and not it["hold"]
+        live = [it for it in q["items"] if it["approved"] and open_todo(q, it) and not it["hold"]
                 and queue_of(it) == "live"]
-        pick = next((it for it in live if it.get("claimed_at")
-                     and set(it.get("post_now", [])) & set(it["todo"])), None)
+        # a run that stopped partway (its claimed platforms aren't all posted) comes back first
+        resumable = [it for it in live if it.get("claimed_at")
+                     and set(it.get("post_now", [])) & set(open_todo(q, it))]
+        pick = resumable[0] if resumable else None
         if pick is None:
             last = max((datetime.fromisoformat(it["claimed_at"]) for it in q["items"]
                         if queue_of(it) == "live" and it.get("claimed_at")), default=None)
             every = float(q["settings"]["live_every_min"])
             age_min = (datetime.now(timezone.utc) - last).total_seconds() / 60 if last else None
-            pending = sorted((it for it in live if not it.get("claimed_at")), key=lambda it: not it["campaign"])
+            # unclaimed clips, and claimed ones that only miss a platform that was paused (a backlog)
+            pending = sorted((it for it in live if it not in resumable), key=lambda it: not it["campaign"])
             fresh_min = float(q["settings"]["live_fresh_min"])
-            fresh = [it for it in pending if _age_min(it["added"]) < fresh_min]
+            fresh = [it for it in pending if not it.get("claimed_at") and _age_min(it["added"]) < fresh_min]
             if fresh:
                 pending = fresh
             elif not pending or (age_min is not None and age_min < every - LIVE_SLACK_MIN):
@@ -446,7 +462,7 @@ def cmd_next_live(p: Paths, _a) -> None:
             pick = pending[0]
             pick["claimed_on"] = date.today().isoformat()
             pick["claimed_at"] = now()
-            pick["post_now"] = list(pick["todo"])
+            pick["post_now"] = open_todo(q, pick)
             save(p, q)
     _print_claim(p, q, pick)
 
@@ -479,7 +495,10 @@ def cmd_tags(p: Paths, a) -> None:
 
 
 def cmd_list(p: Paths, _a) -> None:
-    for it in load(p)["items"]:
+    q = load(p)
+    if q["settings"]["paused"]:
+        print("PAUSED: " + ", ".join(q["settings"]["paused"]) + " (nothing is posted there until unpause)")
+    for it in q["items"]:
         state = "HOLD" if it["hold"] else ("todo " + ",".join(it["todo"]) if it["todo"] else "done")
         unsub = [x for x, v in it["posts"].items() if not v.get("submitted_at")]
         flag = "approved" if it["approved"] else "NOT approved"
@@ -529,6 +548,35 @@ def cmd_hold(p: Paths, a) -> None:
         it["hold"] = a.reason
         it["notes"].append(f"{now()} HOLD: {a.reason}")
     _edit(p, fn)
+
+
+def cmd_release(p: Paths, a) -> None:
+    def fn(q):
+        it = item(q, a.id)
+        if not it["hold"]:
+            sys.exit(f"#{a.id} isn't held")
+        it["notes"].append(f"{now()} hold released (was: {it['hold']})")
+        it["hold"] = None
+    _edit(p, fn)
+
+
+def _set_paused(p: Paths, platform: str, on: bool) -> None:
+    if platform not in PLATFORMS:
+        sys.exit(f"unknown platform {platform!r}")
+
+    def fn(q):
+        paused = [x for x in q["settings"]["paused"] if x != platform] + ([platform] if on else [])
+        q.setdefault("settings", {})["paused"] = paused
+        print("paused: " + (", ".join(paused) or "nothing"))
+    _edit(p, fn)
+
+
+def cmd_pause(p: Paths, a) -> None:
+    _set_paused(p, a.platform, True)
+
+
+def cmd_unpause(p: Paths, a) -> None:
+    _set_paused(p, a.platform, False)
 
 
 def cmd_note(p: Paths, a) -> None:
@@ -596,6 +644,11 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> None:
     s = sub.add_parser("hold")
     s.add_argument("id", type=int)
     s.add_argument("reason")
+    s = sub.add_parser("release")
+    s.add_argument("id", type=int)
+    for c in ("pause", "unpause"):
+        s = sub.add_parser(c)
+        s.add_argument("platform", choices=PLATFORMS)
     s = sub.add_parser("note")
     s.add_argument("id", type=int)
     s.add_argument("text")
