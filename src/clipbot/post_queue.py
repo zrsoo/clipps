@@ -58,7 +58,7 @@ paused platform; it stays in each clip's todo, and the clip still posts everywhe
 `unpause`, live clips that only miss the paused platform drain like a backlog, one per live_every_min,
 so a catch-up doesn't post a burst (5 Instagram Reels in 20 min got the account a bot check).
 
-Minimum gap per platform (settings.min_gap_min, default Instagram 30 min, user 2026-12-08): a platform
+Minimum gap per platform (settings.min_gap_min, default Instagram 120 min, user 2026-12-08; 30 until a third bot check that evening): a platform
 gets at most one post per gap, counted from its last post or hand-out. Inside the gap it's left out of
 post_now like a paused one; next-live then catches the missed posts up one per gap, newest first,
 without holding up the hourly backlog.
@@ -91,7 +91,7 @@ DEFAULT_SETTINGS = {"daily_cap": 3, "round2_from": "02:30",  # main queue: 3 whi
                     "live_fresh_min": 120,  # live queue: a clip this new posts on the next run...
                     "live_every_min": 60,  # ...an older one (a backlog) at most one an hour
                     "paused": [],  # platforms nothing gets posted to for now (pause/unpause)
-                    "min_gap_min": {"instagram": 30}}  # at most one post per this many minutes, per platform
+                    "min_gap_min": {"instagram": 120}}  # at most one post per this many minutes, per platform
 LIVE_SLACK_MIN = 0  # live runs fire every few minutes now, so the backlog needs no early-fire slack
 REVIEW_DIR = "review"
 
@@ -433,7 +433,7 @@ def _last_post(q: dict, platform: str) -> datetime | None:
 
 def cooling(q: dict) -> set[str]:
     """Platforms still inside their settings.min_gap_min since their last post (user, 2026-12-08:
-    Instagram at most one Reel per 30 min, after two bot checks in one day)."""
+    Instagram at most one Reel per 2 hours, after three bot checks in a day)."""
     out = set()
     for x, gap in q["settings"]["min_gap_min"].items():
         last = _last_post(q, x)
