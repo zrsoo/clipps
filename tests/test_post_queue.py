@@ -321,12 +321,11 @@ def test_instagram_gets_one_post_per_gap(root, monkeypatch, capsys):
     """Fresh clips post everywhere at once except Instagram, which takes at most one per 30 min;
     the Reels left over catch up newest first, outside the hourly backlog."""
     _set(root, min_gap_min={"instagram": 30})
-    at(monkeypatch, 2026, 12, 8, 1, 0)
-    clips = [pq.enqueue(clip(root, f"live{i}", "rampagejackson", "kick-1"), approved=True, origin="t", root=root,
-                        queue="live") for i in range(3)]
-    got = []
-    for mm in (0, 7, 14):  # a burst: all three go now
+    clips, got = [], []
+    for i, mm in enumerate((0, 7, 14)):  # a burst: each clip goes as soon as it's queued
         at(monkeypatch, 2026, 12, 8, 1, mm)
+        clips.append(pq.enqueue(clip(root, f"live{i}", "rampagejackson", "kick-1"), approved=True, origin="t",
+                                root=root, queue="live"))
         it, _ = _next_live(root, capsys)
         got.append(it["post_now"])
         for x in it["post_now"]:
@@ -335,7 +334,10 @@ def test_instagram_gets_one_post_per_gap(root, monkeypatch, capsys):
     at(monkeypatch, 2026, 12, 8, 1, 25)
     it, why = _next_live(root, capsys)
     assert it is None and "minimum gap: instagram" in why
-    at(monkeypatch, 2026, 12, 8, 1, 31)  # 31 min after the first Reel: the newest leftover catches up
+    q = json.loads((root / "buffer" / "post-queue.json").read_text(encoding="utf-8"))
+    q["items"][1]["claimed_at"] = "2026-12-08T01:20:00+02:00"  # re-claimed later (a backlog run): still the oldest clip
+    (root / "buffer" / "post-queue.json").write_text(json.dumps(q), encoding="utf-8")
+    at(monkeypatch, 2026, 12, 8, 1, 31)  # 31 min after the first Reel: the newest clip catches up first
     it, _ = _next_live(root, capsys)
     assert it["id"] == clips[2]["id"] and it["post_now"] == ["instagram"]
     pq.main(["record", str(it["id"]), "instagram", "u"], root=root)

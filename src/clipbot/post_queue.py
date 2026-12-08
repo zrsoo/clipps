@@ -500,7 +500,7 @@ def cmd_next_live(p: Paths, _a) -> None:
             # outside the hourly backlog
             gapped = set(q["settings"]["min_gap_min"])
             catch_up = sorted((it for it in pending if it.get("claimed_at") and set(todo[id(it)]) & gapped),
-                              key=lambda it: it["claimed_at"], reverse=True)
+                              key=lambda it: it["added"], reverse=True)
             catching_up = not fresh and bool(catch_up)
             if fresh:
                 pick = fresh[0]
