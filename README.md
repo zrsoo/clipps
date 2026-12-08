@@ -169,7 +169,12 @@ public Client-ID (the route yt-dlp and streamlink use), plus anonymous IRC chat.
 - **"Sign in to confirm you're not a bot".**
   1. Export your YouTube cookies in Netscape format, with a browser extension such as "Get cookies.txt LOCALLY", to `secrets/cookies.txt`.
   2. `secrets/` is gitignored, and clipbot never logs the cookie contents.
-  3. If YouTube still blocks you, install the PO-token provider plugin for yt-dlp (`bgutil-ytdlp-pot-provider`, see the yt-dlp wiki "PO Token Guide"), or set `ingest.proxy`.
+  3. If YouTube still blocks you, use PO tokens. The yt-dlp plugin `bgutil-ytdlp-pot-provider` is a project
+     dependency; it needs its token server running on 127.0.0.1:4416. Build the server once at the
+     plugin's version (Node 22+):
+     `git clone --depth 1 --branch <plugin version> https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git C:\hustle\bgutil-pot`,
+     then in its `server` folder `npm ci` and `npx tsc`. `scripts/run-watcher.ps1` starts it (`node build/main.js`)
+     whenever it isn't answering; set `BGUTIL_SERVER` if it lives elsewhere. Or set `ingest.proxy`.
 
   Running from a cloud or datacenter IP triggers this check far more often than a home connection. On a
   home connection it often comes and goes (one request passes, the next is checked): `watch` retries it
