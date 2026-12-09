@@ -623,6 +623,22 @@ def cmd_release(p: Paths, a) -> None:
     _edit(p, fn)
 
 
+def cmd_unclaim(p: Paths, a) -> None:
+    """A run handed this platform but posted nothing there (browser not connected, Share failed): put its
+    minimum-gap clock back to its last real post, so the gap doesn't count a post that never happened
+    (2026-12-09: a run after a reboot found no browser and blocked Instagram for 2 hours)."""
+    def fn(q):
+        claims = q.setdefault("platform_claims", {})
+        posted = [v["posted_at"] for it in q["items"] for x, v in it.get("posts", {}).items()
+                  if x == a.platform and v.get("posted_at")]
+        if posted:
+            claims[a.platform] = max(posted)
+        else:
+            claims.pop(a.platform, None)
+        print(f"{a.platform}: gap counts from {claims.get(a.platform, 'no post yet')}")
+    _edit(p, fn)
+
+
 def _set_paused(p: Paths, platform: str, on: bool) -> None:
     if platform not in PLATFORMS:
         sys.exit(f"unknown platform {platform!r}")
@@ -709,7 +725,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> None:
     s.add_argument("reason")
     s = sub.add_parser("release")
     s.add_argument("id", type=int)
-    for c in ("pause", "unpause"):
+    for c in ("pause", "unpause", "unclaim"):
         s = sub.add_parser(c)
         s.add_argument("platform", choices=PLATFORMS)
     s = sub.add_parser("note")

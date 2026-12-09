@@ -348,6 +348,28 @@ def test_instagram_gets_one_post_per_gap(root, monkeypatch, capsys):
     assert it["id"] == clips[1]["id"] and it["post_now"] == ["instagram"]
 
 
+def test_unclaim_gives_the_gap_back(root, monkeypatch, capsys):
+    """A run that is handed Instagram but posts nothing (no browser) unclaims it: the gap counts from
+    the last real Reel again, not from the failed hand-out."""
+    _set(root, min_gap_min={"instagram": 30})
+    at(monkeypatch, 2026, 12, 8, 1, 0)
+    a = pq.enqueue(clip(root, "a", "rampagejackson", "kick-1"), approved=True, origin="t", root=root, queue="live")
+    it, _ = _next_live(root, capsys)
+    for x in it["post_now"]:
+        pq.main(["record", str(a["id"]), x, "u"], root=root)
+    at(monkeypatch, 2026, 12, 8, 1, 40)
+    b = pq.enqueue(clip(root, "b", "rampagejackson", "kick-1"), approved=True, origin="t", root=root, queue="live")
+    it, _ = _next_live(root, capsys)
+    assert "instagram" in it["post_now"]  # handed out, but the browser wasn't there: nothing posted
+    at(monkeypatch, 2026, 12, 8, 1, 45)
+    it, _ = _next_live(root, capsys)
+    assert it is None or "instagram" not in it["post_now"]  # inside the gap counted from the failed hand-out
+    pq.main(["unclaim", "instagram"], root=root)
+    assert "01:00" in capsys.readouterr().out
+    it, _ = _next_live(root, capsys)
+    assert it["id"] == b["id"] and "instagram" in it["post_now"]
+
+
 def test_nightly_run_keeps_the_instagram_gap(root, monkeypatch, capsys):
     _set(root, min_gap_min={"instagram": 30})
     at(monkeypatch, 2026, 12, 8, 1, 0)
