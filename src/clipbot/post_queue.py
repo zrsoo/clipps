@@ -175,14 +175,20 @@ def upload_copy(src: Path, dst: Path) -> None:
     with tempfile.TemporaryDirectory() as td:
         log = str(Path(td) / "x264")
         tmp = Path(td) / "out.mp4"
-        common = [media.ffmpeg(), "-y", "-v", "error", "-i", str(src), "-c:v", "libx264", "-preset", "slow",
-                  "-b:v", f"{v_kbps}k", "-pix_fmt", "yuv420p", "-passlogfile", log]
-        subprocess.run(common + ["-pass", "1", "-an", "-f", "mp4", os.devnull], check=True)
-        subprocess.run(common + ["-pass", "2", "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k",
-                                 "-movflags", "+faststart", str(tmp)], check=True)
-        if tmp.stat().st_size > MAX_BYTES:
-            raise RuntimeError(f"{src.name}: upload copy is still {tmp.stat().st_size} bytes")
-        shutil.move(str(tmp), dst)
+        # x264 can overshoot the asked bitrate on busy footage (2026-12-10: a 19.7 s Pilat clip came out
+        # 9.54 MB against a 9.2 MB target): encode again at a bitrate scaled down by the overshoot.
+        for _ in range(3):
+            common = [media.ffmpeg(), "-y", "-v", "error", "-i", str(src), "-c:v", "libx264", "-preset", "slow",
+                      "-b:v", f"{v_kbps}k", "-pix_fmt", "yuv420p", "-passlogfile", log]
+            subprocess.run(common + ["-pass", "1", "-an", "-f", "mp4", os.devnull], check=True)
+            subprocess.run(common + ["-pass", "2", "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k",
+                                     "-movflags", "+faststart", str(tmp)], check=True)
+            size = tmp.stat().st_size
+            if size <= MAX_BYTES:
+                shutil.move(str(tmp), dst)
+                return
+            v_kbps = int(v_kbps * TARGET_BYTES / size * 0.97)
+        raise RuntimeError(f"{src.name}: upload copy is still {size} bytes")
 
 
 # ----------------------------------------------------------------------------- adding clips
