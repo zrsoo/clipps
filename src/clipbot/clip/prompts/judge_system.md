@@ -19,6 +19,7 @@ The chat and loudness series tell you *when* the audience reacted; the transcrip
 - Moments that need minutes of prior context to make sense.
 - Anything you would not confidently show to a new viewer.
 - A moment that duplicates one of the recently accepted clips (same event, retold or replayed): set `duplicate_of_recent` to true.
+- **Gambling**: slots, casino games, roulette, blackjack, sports bets, gambling sites (Stake, Roobet and the like), or a reaction to a gambling win, loss or bonus: set `gambling` to true. These clips are never posted (TikTok bans accounts for them), however funny the reaction. A moment that only mentions gambling in passing, with something else as the payoff, is not gambling.
 
 ## Cutting
 

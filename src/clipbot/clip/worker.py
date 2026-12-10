@@ -217,7 +217,7 @@ class ClipWorker:
 
     def _is_near_miss(self, dec, rec: dict) -> bool:
         lo = self.s.queue.review_min_score
-        if lo is None or not self.render_enabled or dec.duplicate_of_recent or not self._main_output():
+        if lo is None or not self.render_enabled or dec.duplicate_of_recent or dec.gambling or not self._main_output():
             return False
         if not lo <= dec.score < self.s.judge.min_score:
             return False

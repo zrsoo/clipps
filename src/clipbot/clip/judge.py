@@ -52,6 +52,9 @@ class ClipDecision(BaseModel):
     hook_text: str = Field(description="<= 32 chars, punchy, uppercase-friendly")
     layout: Layout
     duplicate_of_recent: bool
+    gambling: bool = Field(default=False,
+                           description="true when the clip is about gambling: slots, casino games, roulette, blackjack, "
+                                       "sports bets, a gambling site (Stake, Roobet...), or a win/loss/bonus from one")
     reason: str = Field(description="<= 300 chars")
     beats: list[Beat] = Field(default_factory=list,
                               description="0-5 meme beats inside [start_s, end_s], at least 1.5 s apart")
@@ -334,8 +337,9 @@ class Finalized:
 def post_validate(dec: ClipDecision, window_len: float, words: list[dict], cfg: JudgeCfg,
                   segments: list[dict] | None = None) -> Finalized:
     adj: list[str] = []
-    accept = dec.clip_worthy and dec.score >= cfg.min_score and not dec.duplicate_of_recent
-    why = "accepted" if accept else ("duplicate" if dec.duplicate_of_recent else
+    # gambling clips: TikTok bans accounts for them and YouTube/Instagram cut their reach (user, 2026-12-10)
+    accept = dec.clip_worthy and dec.score >= cfg.min_score and not dec.duplicate_of_recent and not dec.gambling
+    why = "accepted" if accept else ("duplicate" if dec.duplicate_of_recent else "gambling" if dec.gambling else
                                      f"score {dec.score} < {cfg.min_score}" if dec.clip_worthy else "not clip-worthy")
     W = window_len
     lo_len, hi_len = cfg.min_len_s, min(cfg.max_len_s, W)

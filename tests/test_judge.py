@@ -25,9 +25,14 @@ def test_schema_closed_and_complete():
 
 
 @pytest.mark.parametrize("kw,accept", [({}, True), ({"score": 6}, False), ({"clip_worthy": False}, False),
-                                       ({"duplicate_of_recent": True}, False)])
+                                       ({"duplicate_of_recent": True}, False), ({"gambling": True}, False),
+                                       ({"gambling": True, "score": 10}, False)])
 def test_accept_rule(kw, accept):
     assert post_validate(dec(**kw), 45, [], CFG).accept is accept
+
+
+def test_gambling_reason():
+    assert post_validate(dec(gambling=True), 45, [], CFG).reason == "gambling"
 
 
 def test_clamp_and_too_short_extends_symmetric():
