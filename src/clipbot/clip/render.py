@@ -15,6 +15,7 @@ from ..config import FONTS_DIR, Settings
 from ..store import atomic_write_bytes
 from . import beats, fx
 from .captions import W, H, build_ass, font_info, hook_box_bottom
+from .methods import segments_of
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,39 @@ def video_filter(layout: str, si: dict, s: Settings, src: str = "0:v") -> tuple[
              f"[bg][fg]overlay=x=0:y={top},setsar=1{fps}[base]")
         cap_y = min(H - 160, top + fh + s.captions.fill_blur_gap_px)
     return g, cap_y
+
+
+SEG_FADE_S = 0.03  # audio fade at each cut between kept segments (no clicks)
+
+
+def join_segments(rel: list[tuple[float, float]], has_audio: bool) -> str:
+    """Filtergraph: [0:v]/[0:a] trimmed to each (start, end) of `rel` (input time) and joined in order → [vc]/[ac]."""
+    n = len(rel)
+    g = [f"[0:v]split={n}" + "".join(f"[sv{i}]" for i in range(n))]
+    g += [f"[sv{i}]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS[v{i}]" for i, (a, b) in enumerate(rel)]
+    if has_audio:
+        f = SEG_FADE_S
+        g.append(f"[0:a]asplit={n}" + "".join(f"[sa{i}]" for i in range(n)))
+        g += [f"[sa{i}]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS,afade=t=in:d={f},"
+              f"afade=t=out:st={max(0.0, b - a - f):.3f}:d={f}[a{i}]" for i, (a, b) in enumerate(rel)]
+        g.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[vc][ac]")
+    else:
+        g.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[vc]")
+    return ";".join(g)
+
+
+def out_time(segs: list[tuple[float, float]], t: float) -> float:
+    """Window time → output time: where `t` first plays in the joined segments (the nearest edge if cut)."""
+    off = 0.0
+    best = (float("inf"), 0.0)
+    for a, b in segs:
+        if a <= t <= b:
+            return off + t - a
+        d = min(abs(t - a), abs(t - b))
+        if d < best[0]:
+            best = (d, off + (0.0 if t < a else b - a))
+        off += b - a
+    return best[1]
 
 
 def plan_clip_beats(s: Settings, seed: str, dec, start_s: float, dur: float,
@@ -147,15 +181,33 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
     c = job.cand
     raw = Path(job.raw_path)
     ws_file = c.window_start_utc - job.raw_start_utc + job.raw_video_offset  # file time of window t=0
-    ss = ws_file + fin.start_s
-    dur = fin.end_s - fin.start_s
+    segs = segments_of(fin)
+    multi = len(segs) > 1  # several kept segments (clip methods, e.g. rounds): trimmed and joined in order
+    if multi:
+        a0 = min(a for a, _ in segs)
+        ss = ws_file + a0
+        in_len = max(b for _, b in segs) - a0  # the input span the segments are trimmed from
+        rel = [(a - a0, b - a0) for a, b in segs]
+        dur = sum(b - a for a, b in segs)  # output length (no speed span with segments)
+    else:
+        ss = ws_file + fin.start_s
+        dur = in_len = fin.end_s - fin.start_s
     si = source_info(raw)
     layout = dec.layout
     enc, _ = media.detect_encoder(s.render.encoder)
     # captions from window words shifted to clip time; trim error <= 1 frame (< 50 ms) → reuse words
     frame_err_ms = 1000.0 / max(1.0, min(si["fps"], s.render.fps_max))
     words = []
-    if frame_err_ms < 50:
+    if multi:  # window words, per kept segment, in output time
+        off = 0.0
+        for a, b in segs:
+            for sg in asr.get("segments", []):
+                for w in sg.get("words", []):
+                    if w["end"] > a and w["start"] < b:
+                        words.append({**w, "start": off + max(0.0, w["start"] - a), "end": off + min(b, w["end"]) - a})
+            off += b - a
+        cap_source = "window_words"
+    elif frame_err_ms < 50:
         for sg in asr.get("segments", []):
             for w in sg.get("words", []):
                 if w["end"] > fin.start_s and w["start"] < fin.end_s:
@@ -168,15 +220,17 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
         words = [w for sg in a2["segments"] for w in sg["words"]]
         cap_source = "rerun_asr"
     # speed span: warp the raw input first, so everything below works in output time (tm.out)
-    span = fx.plan_speed(getattr(dec, "speed_fx", None) or [], fin.start_s, dur, words, s.effects)
+    span = None if multi else fx.plan_speed(getattr(dec, "speed_fx", None) or [], fin.start_s, dur, words, s.effects)
     tm = fx.TimeMap(span)
     odur = tm.duration(dur)
     out_fps = s.render.fps_max if si["fps"] > s.render.fps_max + 0.5 else si["fps"]
-    graph, cap_y = video_filter(layout, si, s, "vw" if span else "0:v")
+    graph, cap_y = video_filter(layout, si, s, "vw" if span else "vc" if multi else "0:v")
     if span:
         graph = fx.warp_video(span, "0:v", "vw", si["fps"]) + ";" + graph
+    if multi:
+        graph = join_segments(rel, si["has_audio"]) + ";" + graph
     words = [{**w, "start": tm.out(w["start"]), "end": tm.out(w["end"])} for w in words]
-    placed = plan_clip_beats(s, c.id, dec, fin.start_s, odur, tm)
+    placed = [] if multi else plan_clip_beats(s, c.id, dec, fin.start_s, odur, tm)
     zexpr = fx.zoom_expr([p.t for p in placed], (tm.out(span.start), tm.out(span.end), span.kind) if span else None,
                          s.effects)
     vbase = "base"
@@ -198,10 +252,10 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
         af = None
         lufs_in = None
         if si["has_audio"]:
-            ln = measure_loudness(raw, ss, dur, s)
+            ln = measure_loudness(raw, ss, in_len, s)
             lufs_in = float(ln["input_i"]) if ln["input_i"] not in ("-inf", "inf") else None
             fade = r.audio_fade_s
-            af = (fx.warp_audio(span, "0:a", "aw") + ";[aw]" if span else "[0:a]") + (
+            af = (fx.warp_audio(span, "0:a", "aw") + ";[aw]" if span else "[ac]" if multi else "[0:a]") + (
                   f"loudnorm=I={r.loudnorm_i}:TP={r.loudnorm_tp}:LRA={r.loudnorm_lra}"
                   f":measured_I={ln['input_i']}:measured_TP={ln['input_tp']}:measured_LRA={ln['input_lra']}"
                   f":measured_thresh={ln['input_thresh']}:offset={ln['target_offset']}:linear=true,"
@@ -223,7 +277,8 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
         # input-side seek: filter time (captions, fades) starts at 0 = clip start; with re-encoding ffmpeg
         # decodes from the previous keyframe and drops frames before ss, so the cut stays frame-accurate
         cmd = [media.ffmpeg(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-               "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(raw), *extra_inputs, "-filter_complex", fg, "-map", "[v]"]
+               "-ss", f"{ss:.3f}", "-t", f"{in_len:.3f}", "-i", str(raw), *extra_inputs, "-filter_complex", fg,
+               "-map", "[v]"]
         if af:
             cmd += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
         cmd += enc.args(r.crf, r.x264_preset, r.hw_bitrate, r.hw_maxrate, r.hw_bufsize)
@@ -238,7 +293,8 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
                                       creationflags=media.CREATE_NO_WINDOW)
         if cp.returncode != 0:
             raise media.FFmpegError(cp.stderr.decode("utf-8", "replace")[-2000:])
-        peak_rel = min(max(0.0, tm.out(fin.peak_s - fin.start_s)), max(0.0, odur - 0.05))
+        peak_rel = min(max(0.0, out_time(segs, fin.peak_s) if multi else tm.out(fin.peak_s - fin.start_s)),
+                       max(0.0, odur - 0.05))
         thumb = tmpdir / "thumb.jpg"
         media.run([media.ffmpeg(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", f"{peak_rel:.3f}",
                    "-i", tmp_out, "-frames:v", "1", "-q:v", "2", thumb], timeout=60)
@@ -257,6 +313,7 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
               "src": f"{si['w']}x{si['h']}@{si['fps']:.2f}", "caption_y": cap_y, "captions": cap_stats,
               "caption_source": cap_source, "trim_error_bound_ms": round(frame_err_ms, 1),
               "beats": [p.to_json() for p in placed], "speed_fx": span.to_json() if span else None,
-              "zoom_punches": len(placed) if zexpr and s.effects.zoom_enabled else 0, "watermark": wm_why}
+              "zoom_punches": len(placed) if zexpr and s.effects.zoom_enabled else 0, "watermark": wm_why,
+              "segments": [[round(a, 3), round(b, 3)] for a, b in segs]}
     return {"clip_path": str(out_mp4), "sidecar_path": str(out_json), "thumb_path": str(out_jpg), "render": render,
             "final_words": words}

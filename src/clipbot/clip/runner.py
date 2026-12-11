@@ -57,6 +57,9 @@ class ClipRunner:
     # ------------------------------------------------------------ per tick
     async def on_tick(self, now: float, cands: list[Candidate]) -> None:
         sess = self.sess
+        pump = getattr(getattr(sess, "detector", None), "pump", None)
+        if pump is not None:  # finders with async work (rounds: the rolling transcript) emit from here
+            cands = list(cands) + await pump(now)
         for c in cands:
             if not self.judge_on:
                 self._record(Job(c, time.time()), status="candidate", note="judge disabled")

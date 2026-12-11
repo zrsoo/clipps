@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from .clip.frames import sample_frames
-from .clip.judge import ClipDecision, Finalized, JudgeInput
+from .clip.judge import Finalized, JudgeInput
 from .config import Settings
 from .detect.scorer import Candidate
 from .logs import event
@@ -58,9 +58,9 @@ def _candidate(d: dict) -> Candidate:
     return Candidate(**{k: v for k, v in d.items() if k in names})
 
 
-def _judge_input(d: dict) -> JudgeInput:
-    names = {f.name for f in fields(JudgeInput)} - {"frames"}
-    return JudgeInput(**{k: v for k, v in d.items() if k in names})
+def _judge_input(d: dict, cls: type[JudgeInput] = JudgeInput) -> JudgeInput:
+    names = {f.name for f in fields(cls)} - {"frames"}
+    return cls(**{k: v for k, v in d.items() if k in names})
 
 
 def _store_for(out_root: Path, store_dir: Path, channel: str, vid: str, ref_utc: float) -> Store:
@@ -126,6 +126,13 @@ async def _run(s: Settings, d: dict, base: Path | None, judge: bool, layout: str
     from .clip.render import render_clip
     from .clip.worker import ClipWorker
 
+    from .clip.methods import METHODS
+    from .config import settings_for
+
+    # the clip method the candidate was found with (its prompt, decision model, render segments)
+    m = d.get("method") or (d.get("judge") or {}).get("method") or "moment"
+    s = settings_for(s, d["channel"], d.get("title", ""), m)
+    meth = METHODS[m]
     cand = _candidate(d["candidate"])
     raw = Path(d["raw_path"])
     if not raw.exists():
@@ -146,7 +153,7 @@ async def _run(s: Settings, d: dict, base: Path | None, judge: bool, layout: str
     if need_judge:
         if not d.get("judge_input"):
             raise SystemExit("--judge needs the saved judge input (<cid>.job.json / .pending.json); none found")
-        inp = _judge_input(d["judge_input"])
+        inp = _judge_input(d["judge_input"], meth.input_cls)
         inp.frames = await sample_frames(raw, ft0, L, s.judge.n_frames, s.judge.frame_width, s.judge.frame_quality)
         w = ClipWorker(sess)
         if layout:  # force the layout after the judge decides
@@ -162,7 +169,8 @@ async def _run(s: Settings, d: dict, base: Path | None, judge: bool, layout: str
     else:
         j = dict(d["judge"])
         fin = Finalized(**j["final"])
-        dec = ClipDecision(**{k: j[k] for k in ClipDecision.model_fields if k in j})
+        model = meth.decision_model
+        dec = model(**{k: j[k] for k in model.model_fields if k in j})
         if layout:
             dec = dec.model_copy(update={"layout": layout})
         t = time.time()

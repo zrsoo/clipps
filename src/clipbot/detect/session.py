@@ -43,7 +43,11 @@ class Detector:
 
 
 def attach_detection(sess, replay: bool, ingest_latency_s: float = 0.0) -> Detector:
-    det = Detector(sess, replay, ingest_latency_s)
+    """The session's clip finder (its clip method's: chat/audio spikes for `moment`, customer rounds for
+    `rounds`), the output store and the clip runner."""
+    from ..clip.methods import method_of
+
+    det = method_of(sess.s).attach_finder(sess, replay, ingest_latency_s)
     sess.detector = det
     sess.store = Store(sess.out_root, sess.channel, sess.video_id, sess.session_start_utc)
     from ..clip.runner import attach_runner

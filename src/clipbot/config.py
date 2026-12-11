@@ -107,8 +107,9 @@ class JudgeCfg(BaseModel):
     @field_validator("max_len_s")
     @classmethod
     def _max_len(cls, v: float) -> float:
-        if not 5 <= v <= 59:
-            raise ValueError("judge.max_len_s must be within [5, 59]")
+        # Shorts, Reels and TikTok take up to 3 min; X caps accounts without Premium at 140 s
+        if not 5 <= v <= 140:
+            raise ValueError("judge.max_len_s must be within [5, 140]")
         return v
 
 
@@ -216,6 +217,29 @@ class CaptionsCfg(BaseModel):
     fallback_font: str = "NotoSans-Bold"  # non-Latin scripts, used if present
 
 
+class RoundsCfg(BaseModel):
+    """`rounds` clip method (docs/clip-methods.md): one clip per customer round of a store roleplay."""
+    asr_chunk_s: float = 30.0  # rolling transcript: transcribe the buffer in chunks this long
+    asr_overlap_s: float = 3.0  # each chunk re-reads this much of the previous one (words cut at the edge)
+    asr_tail_s: float = 1.5  # segments ending this close to a chunk's end wait for the next chunk
+    min_round_s: float = 45.0  # edges closer than this to the previous edge are merged into it
+    max_round_s: float = 720.0  # no edge for this long: emit the window anyway (the judge rejects incomplete rounds)
+    pre_s: float = 20.0  # window margin before the previous edge
+    post_s: float = 10.0  # ... and after this edge
+    max_window_s: float = 900.0
+    # an utterance that is just this (her "next!") ends a round
+    end_re: str = r"^\W*(next|next customer|next person|next in line|next please)\W*$"
+    # a greeting starts one (when far enough from the previous edge)
+    start_re: str = (r"\b(welcome to|hi,? welcome|hello,? welcome|welcome,? welcome|what can i get (you|for you)|"
+                     r"what would you like|how can i help you)\b")
+
+
+class ChannelSettingsCfg(BaseModel):
+    method: str = "moment"
+    when_title: str | None = None  # regex on the stream title; no match → moment (overrides still apply)
+    overrides: dict[str, Any] = Field(default_factory=dict)  # settings sections, e.g. {beats: {enabled: false}}
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="CLIPBOT_", env_nested_delimiter="__", extra="ignore")
 
@@ -238,8 +262,13 @@ class Settings(BaseSettings):
     beats: BeatsCfg = Field(default_factory=BeatsCfg)
     effects: EffectsCfg = Field(default_factory=EffectsCfg)
     queue: QueueCfg = Field(default_factory=QueueCfg)
+    rounds: RoundsCfg = Field(default_factory=RoundsCfg)
+    # clip method per channel (docs/clip-methods.md); keys are channel entries as in `channels`
+    channel_settings: dict[str, ChannelSettingsCfg] = Field(default_factory=dict)
+    methods: dict[str, dict[str, Any]] = Field(default_factory=dict)  # per-method settings overrides
 
     _yaml_path: Path | None = None
+    method: str = "moment"  # the clip method this Settings object was built for (settings_for)
 
     @field_validator("channels")
     @classmethod
@@ -291,6 +320,59 @@ class Settings(BaseSettings):
     def resolve(self, p: Path) -> Path:
         """Relative paths are relative to the current working directory."""
         return p if p.is_absolute() else (Path.cwd() / p)
+
+
+def _norm_channel(ch: str) -> str:
+    """'twitch:Login' / 'kick:slug' / '@Handle' / 'login' → 'login' (lowercase, no prefix)."""
+    ch = str(ch).strip().lower().lstrip("@")
+    return ch.split(":", 1)[1] if ch.startswith(("twitch:", "kick:")) else ch
+
+
+def _deep_merge(base: dict, over: dict) -> dict:
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            _deep_merge(base[k], v)
+        else:
+            base[k] = v
+    return base
+
+
+def channel_cfg(s: Settings, channel: str) -> ChannelSettingsCfg | None:
+    key = _norm_channel(channel)
+    return next((c for k, c in s.channel_settings.items() if _norm_channel(k) == key), None)
+
+
+def method_for(s: Settings, channel: str, title: str | None) -> str:
+    """The clip method a stream of `channel` titled `title` runs (docs/clip-methods.md)."""
+    import re
+
+    cs = channel_cfg(s, channel)
+    if cs is None or cs.method == "moment":
+        return "moment"
+    if cs.when_title and not re.search(cs.when_title, title or ""):
+        return "moment"
+    return cs.method
+
+
+def settings_for(s: Settings, channel: str, title: str | None, method: str | None = None) -> Settings:
+    """Settings for one stream session: base → the method's built-in defaults → `methods.<name>` → the
+    channel's `overrides`. `method` forces a method (replay --method)."""
+    from .clip.methods import METHODS
+
+    m = method or method_for(s, channel, title)
+    if m not in METHODS:
+        raise ValueError(f"unknown clip method {m!r} (known: {', '.join(METHODS)})")
+    cs = channel_cfg(s, channel)
+    layers = [METHODS[m].defaults, s.methods.get(m, {}), cs.overrides if cs else {}]
+    if m == s.method and not any(layers):
+        return s
+    data = s.model_dump()
+    for layer in layers:
+        _deep_merge(data, json.loads(json.dumps(layer, default=str)))
+    data["method"] = m
+    out = Settings.model_validate(data)
+    out._yaml_path = s._yaml_path
+    return out
 
 
 _YAML_DATA: dict[str, Any] = {}

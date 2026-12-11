@@ -144,14 +144,20 @@ class JudgeResult:
     attempts: int = 1
 
 
+def _method(judge):
+    """The judge's clip method (None = moment; judges built without __init__ in tests have none)."""
+    return getattr(judge, "method", None)
+
+
 # ----------------------------------------------------------------------------- claude_code backend
 
 class ClaudeCodeJudge:
     name = "claude_code"
 
-    def __init__(self, cfg: JudgeCfg, workdir: Path):
+    def __init__(self, cfg: JudgeCfg, workdir: Path, method=None):
         self.cfg = cfg
         self.workdir = workdir
+        self.method = method  # clip method (clip/methods.py): prompt, decision model; None = moment
         workdir.mkdir(parents=True, exist_ok=True)
 
     async def decide(self, inp: JudgeInput) -> JudgeResult:
@@ -179,16 +185,16 @@ class ClaudeCodeJudge:
             content.append({"type": "text", "text": f"frame @ t={t:.1f}s"})
             content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                                          "data": base64.b64encode(jpg).decode()}})
-        content.append({"type": "text", "text": "Return the ClipDecision JSON for this window."})
+        content.append({"type": "text", "text": "Return the decision JSON for this window."})
 
         async def prompt():
             yield {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None,
                    "session_id": inp.candidate_id}
 
         opts = ClaudeAgentOptions(
-            model=self.cfg.sdk_model, system_prompt=SYSTEM_PROMPT, tools=[], allowed_tools=[],
-            max_turns=3, setting_sources=[], cwd=str(self.workdir), effort=self.cfg.effort,
-            output_format={"type": "json_schema", "schema": decision_schema()},
+            model=self.cfg.sdk_model, system_prompt=_method(self).system_prompt if _method(self) else SYSTEM_PROMPT,
+            tools=[], allowed_tools=[], max_turns=3, setting_sources=[], cwd=str(self.workdir), effort=self.cfg.effort,
+            output_format={"type": "json_schema", "schema": _method(self).schema() if _method(self) else decision_schema()},
         )
         t = time.time()
         result: ResultMessage | None = None
@@ -221,7 +227,7 @@ class ClaudeCodeJudge:
         if raw is None:  # fall back to parsing the text answer
             txt = (result.result or "".join(text_parts)).strip()
             raw = json.loads(txt[txt.find("{"): txt.rfind("}") + 1])
-        dec = ClipDecision.model_validate(raw)
+        dec = (_method(self).decision_model if _method(self) else ClipDecision).model_validate(raw)
         mu = result.model_usage or {}
         main = max(mu.items(), key=lambda kv: kv[1].get("outputTokens", 0))[0] if mu else model
         return JudgeResult(dec, main, result.usage or {}, 0.0, dur, notional_cost_usd=result.total_cost_usd)
@@ -232,10 +238,11 @@ class ClaudeCodeJudge:
 class ApiJudge:
     name = "api"
 
-    def __init__(self, cfg: JudgeCfg):
+    def __init__(self, cfg: JudgeCfg, method=None):
         import anthropic
 
         self.cfg = cfg
+        self.method = method
         self.client = anthropic.AsyncAnthropic(timeout=cfg.timeout_s)
 
     async def decide(self, inp: JudgeInput) -> JudgeResult:
@@ -248,10 +255,11 @@ class ApiJudge:
         try:
             resp = await self.client.beta.messages.parse(
                 model=self.cfg.model, max_tokens=16000,
-                system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
+                system=[{"type": "text", "text": _method(self).system_prompt if _method(self) else SYSTEM_PROMPT,
+                         "cache_control": {"type": "ephemeral"}}],
                 messages=[{"role": "user", "content": content}],
                 output_config={"effort": self.cfg.effort},
-                output_format=ClipDecision,
+                output_format=_method(self).decision_model if _method(self) else ClipDecision,
                 betas=["server-side-fallback-2026-07-01"], fallbacks="default",
             )
         except Exception as e:  # noqa: BLE001
@@ -275,8 +283,9 @@ class ApiJudge:
         return JudgeResult(dec, resp.model, usage, round(cost, 5), time.time() - t)
 
 
-def make_judge(cfg: JudgeCfg, workdir: Path):
-    return ApiJudge(cfg) if cfg.backend == "api" else ClaudeCodeJudge(cfg, workdir)
+def make_judge(cfg: JudgeCfg, workdir: Path, method=None):
+    """`method`: the clip method (clip/methods.py) whose prompt and decision model to use; None = moment."""
+    return ApiJudge(cfg, method) if cfg.backend == "api" else ClaudeCodeJudge(cfg, workdir, method)
 
 
 # ----------------------------------------------------------------------------- budget guard
@@ -332,6 +341,9 @@ class Finalized:
     end_s: float
     peak_s: float
     adjustments: list[str]
+    # window-relative (start, end) pairs to keep, in output order (a cold open may come first); None or one
+    # pair = the single span [start_s, end_s]
+    segments: list | None = None
 
 
 def post_validate(dec: ClipDecision, window_len: float, words: list[dict], cfg: JudgeCfg,
@@ -384,7 +396,7 @@ def post_validate(dec: ClipDecision, window_len: float, words: list[dict], cfg: 
             s, e = cs, ce
             break
     p = min(max(p, s), e)
-    return Finalized(accept, why, round(s, 3), round(e, 3), round(p, 3), adj)
+    return Finalized(accept, why, round(s, 3), round(e, 3), round(p, 3), adj, segments=[(round(s, 3), round(e, 3))])
 
 
 def _fit(s: float, e: float, W: float) -> tuple[float, float]:

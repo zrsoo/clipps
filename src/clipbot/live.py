@@ -147,7 +147,17 @@ class LiveSession:
     def __init__(self, s: Settings, video_id: str, channel: str, title: str, judge: bool = True,
                  max_s: float | None = None, shared=None, kick: KickLive | None = None,
                  twitch: TwitchLive | None = None):
-        self.s = s
+        from .config import settings_for
+
+        # this stream's settings: its channel's clip method (by title) and overrides (docs/clip-methods.md)
+        try:
+            self.s = settings_for(s, f"kick:{kick.slug}" if kick else f"twitch:{twitch.login}" if twitch else channel,
+                                  title)
+        except Exception as e:  # noqa: BLE001 — a bad channel_settings entry must not stop the stream
+            event(log, f"{channel}: clip method settings failed ({e}); using moment", console=True,
+                  level=logging.ERROR)
+            self.s = s
+        s = self.s
         self.kick = kick
         self.twitch = twitch
         self.label = f"kick:{kick.slug}" if kick else f"twitch:{twitch.login}" if twitch else channel
@@ -206,7 +216,7 @@ class LiveSession:
             chat = LiveChatSource(self.video_id, ck, s.ingest.proxy, s.ingest.backoff_min_s, s.ingest.backoff_max_s)
         stats: dict = {"started_wall": time.time()}
         hls_stop_reason: list[str | None] = [None]
-        event(log, f"session start {self.label} {self.video_id} \"{self.title}\"", console=True)
+        event(log, f"session start {self.label} {self.video_id} \"{self.title}\" (clip method: {s.method})", console=True)
 
         async def kick_vod_uuid() -> None:  # the VOD id shows up in the channel's video list while live
             from .kick import live_video_uuid

@@ -48,6 +48,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--no-render", action="store_true", help="judge but do not render")
     r.add_argument("--out", type=Path, default=None, help="override output_dir")
     r.add_argument("--features-png", type=Path, default=None, help="plot feature series to PNG at the end")
+    r.add_argument("--method", default=None, help="clip method to run (moment | rounds); default: the channel's "
+                                                  "(clipbot.yaml channel_settings, docs/clip-methods.md)")
 
     e = sub.add_parser("eval", help="run the eval set and report recall/precision/cost")
     e.add_argument("--vods", type=Path, default=Path("eval/vods.txt"))
@@ -120,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_replay(
             s, args.source, speed=args.speed, start_s=_hms(args.start), end_s=_hms(args.end),
             chat_path=args.chat, judge=not args.no_judge, render=not args.no_render,
-            out_dir=overrides_out, features_png=args.features_png,
+            out_dir=overrides_out, features_png=args.features_png, method=args.method,
         )
 
     if args.cmd == "eval":

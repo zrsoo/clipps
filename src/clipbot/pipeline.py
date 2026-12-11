@@ -174,7 +174,8 @@ def run_replay(s: Settings, source: str, **kw) -> int:
 def replay_session(s: Settings, source: str, *, speed: str = "max", start_s: float | None = None,
                    end_s: float | None = None, chat_path: Path | None = None, judge: bool = True,
                    render: bool = True, out_dir: Path | None = None, features_png: Path | None = None,
-                   quiet: bool = False, mark_clipped: bool = True) -> tuple["StreamSession", dict]:
+                   quiet: bool = False, mark_clipped: bool = True,
+                   method: str | None = None) -> tuple["StreamSession", dict]:
     """`mark_clipped`: a finished run starts the VOD's cache retention clock (off for eval runs, whose VODs stay)."""
     from . import cache as vod_cache
 
@@ -185,7 +186,7 @@ def replay_session(s: Settings, source: str, *, speed: str = "max", start_s: flo
     done = False
     try:
         sess, stats = _replay(s, info, cache, speed=speed, start_s=start_s, end_s=end_s, judge=judge, render=render,
-                              out_dir=out_dir, features_png=features_png)
+                              out_dir=out_dir, features_png=features_png, method=method)
         done = True
     finally:
         vod_cache.release(cache, info["key"], clipped=done and mark_clipped)
@@ -206,7 +207,12 @@ def _prune_cache(s: Settings) -> None:
 
 
 def _replay(s: Settings, info: dict, cache: Path, *, speed: str, start_s: float | None, end_s: float | None,
-            judge: bool, render: bool, out_dir: Path | None, features_png: Path | None) -> tuple["StreamSession", dict]:
+            judge: bool, render: bool, out_dir: Path | None, features_png: Path | None,
+            method: str | None = None) -> tuple["StreamSession", dict]:
+    from .config import settings_for
+
+    # the channel's clip method and overrides (docs/clip-methods.md); `method` forces one
+    s = settings_for(s, info["channel_handle"], info["title"], method)
     src = ReplayFileSource(info["video"], cache, info["key"], info["start_utc"], s.buffer.segment_s).prepare()
     rms = src.rms05()
     dur = src.duration
@@ -227,7 +233,7 @@ def _replay(s: Settings, info: dict, cache: Path, *, speed: str, start_s: float 
     chat = ReplayChatSource(info["chat_events"])
     if not info["chat_events"]:
         sess.chat_available = False
-    event(log, f"replay {info['video_id']} [{a:.0f}s, {b:.0f}s] chat={len(info['chat_events'])} msgs "
+    event(log, f"replay {info['video_id']} [{a:.0f}s, {b:.0f}s] method={s.method} chat={len(info['chat_events'])} msgs "
                f"segments={len(src.segs)}", console=True)
 
     async def main():

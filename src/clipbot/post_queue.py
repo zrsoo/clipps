@@ -39,6 +39,7 @@ Commands (run from the repo root):
   python scripts/post_queue.py tags <id> <tag>...         set a clip's own hashtags (before it's posted)
   python scripts/post_queue.py move {main|live} <id>...   move items to the other queue (before they're posted)
   python scripts/post_queue.py pause|unpause <platform>    stop/restart posting to one platform (e.g. a bot check)
+  python scripts/post_queue.py only-channels [<channel>...]  post only these channels' clips (none: every channel)
   python scripts/post_queue.py release <id>               lift an item's hold
   python scripts/post_queue.py lock | heartbeat | unlock  one posting run at a time
 
@@ -86,12 +87,14 @@ PLATFORMS = ["youtube", "tiktok", "instagram", "x"]  # posting order inside a sl
 MAX_BYTES = 9_500_000  # Claude in Chrome's file_upload takes at most 10 MB
 TARGET_BYTES = 9_200_000
 AUDIO_KBPS = 128
+LOW_KBPS_720P = 1800  # below this video bitrate the upload copy is scaled down to 720x1280
 LOCK_MINUTES = 30  # a run lock without a heartbeat for this long is stale
 DEFAULT_SETTINGS = {"daily_cap": 3, "round2_from": "02:30",  # main queue: 3 while the accounts are new (2026-12-06)
                     "live_fresh_min": 120,  # live queue: a clip this new posts on the next run...
                     "live_every_min": 60,  # ...an older one (a backlog) at most one an hour
                     "paused": [],  # platforms nothing gets posted to for now (pause/unpause)
-                    "min_gap_min": {"instagram": 120}}  # at most one post per this many minutes, per platform
+                    "min_gap_min": {"instagram": 120},  # at most one post per this many minutes, per platform
+                    "only_channels": []}  # non-empty: next/next-live hand out only clips from these channels
 LIVE_SLACK_MIN = 0  # live runs fire every few minutes now, so the backlog needs no early-fire slack
 REVIEW_DIR = "review"
 
@@ -178,7 +181,9 @@ def upload_copy(src: Path, dst: Path) -> None:
         # x264 can overshoot the asked bitrate on busy footage (2026-12-10: a 19.7 s Pilat clip came out
         # 9.54 MB against a 9.2 MB target): encode again at a bitrate scaled down by the overshoot.
         for _ in range(3):
-            common = [media.ffmpeg(), "-y", "-v", "error", "-i", str(src), "-c:v", "libx264", "-preset", "slow",
+            # long clips (rounds, 1-2 min) get too few bits for 1080x1920: 720x1280 looks better at that rate
+            scale = ["-vf", "scale=720:-2:flags=lanczos"] if v_kbps < LOW_KBPS_720P else []
+            common = [media.ffmpeg(), "-y", "-v", "error", "-i", str(src), *scale, "-c:v", "libx264", "-preset", "slow",
                       "-b:v", f"{v_kbps}k", "-pix_fmt", "yuv420p", "-passlogfile", log]
             subprocess.run(common + ["-pass", "1", "-an", "-f", "mp4", os.devnull], check=True)
             subprocess.run(common + ["-pass", "2", "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k",
@@ -386,7 +391,7 @@ def cmd_next(p: Paths, _a) -> None:
         cap = q["settings"]["daily_cap"]
         cool = cooling(q)
         live = [it for it in q["items"] if it["approved"] and open_todo(q, it, cool) and not it["hold"]
-                and queue_of(it) == "main"]
+                and queue_of(it) == "main" and channel_allowed(q, it)]
         claimed = [it for it in q["items"] if it.get("claimed_on") == today and queue_of(it) == "main"]
         used = {x: sum(x in it.get("post_now", []) for it in claimed) for x in PLATFORMS}
         # a clip claimed earlier today that still has claimed platforms left comes back first
@@ -448,6 +453,15 @@ def cooling(q: dict) -> set[str]:
     return out
 
 
+def channel_allowed(q: dict, it: dict) -> bool:
+    """settings.only_channels (user 2026-12-11: post only 7camilacampa7's clips while the rest waits on the
+    reach gaps in docs/open-gaps.md): empty allows every clip."""
+    only = q["settings"].get("only_channels") or []
+    if not only:
+        return True
+    return _norm_channel(clip_origin(Path(it["source"]))[0]) in {_norm_channel(c) for c in only}
+
+
 def open_todo(q: dict, it: dict, cool: set[str] | None = None) -> list[str]:
     """The item's todo minus the paused platforms and the ones still inside their minimum gap."""
     cool = cooling(q) if cool is None else cool
@@ -486,7 +500,7 @@ def cmd_next_live(p: Paths, _a) -> None:
         cool = cooling(q)
         todo = {id(it): open_todo(q, it, cool) for it in q["items"]}
         live = [it for it in q["items"] if it["approved"] and todo[id(it)] and not it["hold"]
-                and queue_of(it) == "live"]
+                and queue_of(it) == "live" and channel_allowed(q, it)]
         # a run that stopped partway (its claimed platforms aren't all posted) comes back first
         resumable = [it for it in live if it.get("claimed_at")
                      and set(it.get("post_now", [])) & set(todo[id(it)])]
@@ -567,6 +581,8 @@ def cmd_list(p: Paths, _a) -> None:
     q = load(p)
     if q["settings"]["paused"]:
         print("PAUSED: " + ", ".join(q["settings"]["paused"]) + " (nothing is posted there until unpause)")
+    if q["settings"].get("only_channels"):
+        print("ONLY: " + ", ".join(q["settings"]["only_channels"]) + " (other channels' clips wait)")
     for it in q["items"]:
         state = "HOLD" if it["hold"] else ("todo " + ",".join(it["todo"]) if it["todo"] else "done")
         unsub = [x for x, v in it["posts"].items() if not v.get("submitted_at")]
@@ -656,6 +672,13 @@ def _set_paused(p: Paths, platform: str, on: bool) -> None:
     _edit(p, fn)
 
 
+def cmd_only_channels(p: Paths, a) -> None:
+    def fn(q):
+        q.setdefault("settings", {})["only_channels"] = list(a.channels)
+        print("posting only: " + (", ".join(a.channels) or "every channel"))
+    _edit(p, fn)
+
+
 def cmd_pause(p: Paths, a) -> None:
     _set_paused(p, a.platform, True)
 
@@ -734,6 +757,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> None:
     for c in ("pause", "unpause", "unclaim"):
         s = sub.add_parser(c)
         s.add_argument("platform", choices=PLATFORMS)
+    s = sub.add_parser("only-channels", help="post only clips from these channels (no arguments: every channel)")
+    s.add_argument("channels", nargs="*")
     s = sub.add_parser("note")
     s.add_argument("id", type=int)
     s.add_argument("text")

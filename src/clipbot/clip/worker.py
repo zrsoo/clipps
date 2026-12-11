@@ -13,8 +13,9 @@ from ..logs import event
 from ..store import Store, atomic_write_json, local_dt
 from .asr import AsrPool, all_words
 from .frames import sample_frames
-from .judge import (BudgetGuard, JudgeError, JudgeInput, RateLimited, Refused, make_judge, post_validate,
-                    stratified_chat, truncate_fields)
+from .judge import (BudgetGuard, JudgeError, JudgeInput, RateLimited, Refused, make_judge, stratified_chat,
+                    truncate_fields)
+from .methods import clip_len, method_of
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +67,9 @@ class ClipWorker:
         self.sess = sess
         self.s = sess.s
         self.asr: AsrPool | None = None
-        self.judge = make_judge(self.s.judge, sess.store.raw_dir / "_judge_tmp")
+        self.method = method_of(self.s)  # clip method (clip/methods.py): judge prompt, decision, post-validation
+        self.judge = make_judge(self.s.judge, sess.store.raw_dir / "_judge_tmp",
+                                None if self.method.name == "moment" else self.method)
         clk = getattr(sess, "clock", None)  # replay: content clock; live: wall clock
         self.shared: SharedResources | None = getattr(sess, "shared", None)
         self.budget = (self.shared.budget if self.shared else
@@ -118,7 +121,8 @@ class ClipWorker:
         t = time.time()
         frames = await sample_frames(job.raw_path, ft0, L, s.judge.n_frames, s.judge.frame_width, s.judge.frame_quality)
         tm["frames_s"] = round(time.time() - t, 2)
-        inp = self.build_input(job, asr, frames)
+        build = self.method.build_input or ClipWorker.build_input
+        inp = build(self, job, asr, frames)
         return await self.judge_and_render(job, inp, asr, t_start)
 
     async def judge_and_render(self, job, inp: JudgeInput, asr: dict, t_start: float | None = None,
@@ -152,8 +156,8 @@ class ClipWorker:
         tm["judge_s"] = round(time.time() - t, 2)
         self.budget.record_call(res.cost_usd)
         dec = truncate_fields(res.decision)
-        fin = post_validate(dec, L, all_words(asr), s.judge, asr.get("segments"))
-        judge_rec = {**dec.model_dump(), "model": res.model, "usage": res.usage, "cost_usd": res.cost_usd,
+        fin = self.method.post_validate(dec, L, all_words(asr), s.judge, asr.get("segments"))
+        judge_rec = {**dec.model_dump(), "method": self.method.name, "model": res.model, "usage": res.usage, "cost_usd": res.cost_usd,
                      "notional_cost_usd": res.notional_cost_usd, "attempts": res.attempts,
                      "duration_s": round(res.duration_s, 2), "final": fin.__dict__}
         rec = {**base, "judge": judge_rec, "cost_usd": res.cost_usd,
@@ -201,7 +205,7 @@ class ClipWorker:
                 await self._enqueue(Path(rec["clip_path"]), "cleared the bar (auto-approved)")
         ready = rec["latency"].get("total_from_peak_s")
         event(log, f"[{sess.channel.lstrip('@')} {ts}] {c.id} S={c.score_max:.1f} → ACCEPT {dec.score}/10 "
-                   f"\"{dec.title}\" {fin.end_s - fin.start_s:.1f}s"
+                   f"\"{dec.title}\" {clip_len(fin):.1f}s"
                    + (f" ready in {ready:.0f}s" if ready is not None and sess.mode == 'live' else "")
                    + f" (${res.cost_usd:.2f})", console=True)
         return {**rec, "status": "accepted", "console_logged": True}
@@ -291,7 +295,7 @@ class ClipWorker:
             "stream_url_at_t": url,
             "onset_utc": c.onset_utc, "peak_utc": c.peak_utc, "window": [c.window_start_utc, c.window_end_utc],
             "final_start_utc": rec["final_start_utc"], "final_end_utc": rec["final_end_utc"],
-            "duration": round(fin.end_s - fin.start_s, 3), "score_max": c.score_max,
+            "duration": round(clip_len(fin), 3), "score_max": c.score_max, "method": rec["judge"].get("method", "moment"),
             "judge": rec["judge"], "transcript_words": rec.get("final_words", []), "latency": rec["latency"],
             "render": rec.get("render", {}), "features": c.features_snapshot,
             "mode": sess.mode,  # "live" or a replay: picks the post queue for near misses rated later
@@ -309,6 +313,6 @@ class ClipWorker:
             "status": status, "candidate": c.to_dict(), "raw_path": str(job.raw_path),
             "raw_start_utc": job.raw_start_utc, "raw_video_offset": job.raw_video_offset,
             "judge_input": inp.to_json(), "asr": asr, "channel": self.sess.channel, "title": self.sess.title,
-            "video_id": self.sess.video_id, "store_dir": str(self.sess.store.dir),
+            "video_id": self.sess.video_id, "store_dir": str(self.sess.store.dir), "method": self.method.name,
             "replay_start_utc": (getattr(self.sess, "replay_info", None) or {}).get("start_utc"),
         })

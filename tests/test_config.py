@@ -31,7 +31,7 @@ def test_precedence_env_over_yaml_and_overrides_over_env(tmp_path, monkeypatch):
 
 def test_max_len_bound(tmp_path):
     y = tmp_path / "c.yaml"
-    y.write_text("judge: {max_len_s: 75}\n", encoding="utf-8")
+    y.write_text("judge: {max_len_s: 150}\n", encoding="utf-8")
     with pytest.raises(Exception):
         load_settings(y)
 
