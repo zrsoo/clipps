@@ -94,6 +94,8 @@ class RoundFinder(Detector):
         self._found: list[Candidate] = []
         self._own_asr = None
         self.chunks = 0
+        self.first_t0: float | None = None  # content time the transcript starts at
+        self.skipped: list[tuple[float, float]] = []  # spans never transcribed (no audio, or ASR failed twice)
 
     # Detector.tick → lag only; candidates come from pump()
     def tick(self, now: float) -> list[Candidate]:
@@ -139,13 +141,26 @@ class RoundFinder(Detector):
             res = ring.cut(t0, t1, path)
         except GapError as e:
             log.info("round finder: no audio for [%.0f, %.0f]: %s", t0, t1, e)
-            self.asr_done = max(self.asr_done, t1 - cfg.asr_tail_s)
+            self._skip(t0, t1 - cfg.asr_tail_s)
             return
         try:
-            asr = await (await self._asr()).transcribe(res.path, res.file_time(t0), t1 - t0)
+            asr = None
+            for attempt in (1, 2):
+                try:
+                    asr = await (await self._asr()).transcribe(res.path, res.file_time(t0), t1 - t0)
+                    break
+                except Exception as e:  # noqa: BLE001 — 2026-12-11: a CUDA OOM here ended a whole replay
+                    event(log, f"round finder: transcribing [{t0:.0f}, {t1:.0f}] failed (try {attempt}/2): {e!r}",
+                          console=True, level=logging.ERROR)
+                    await asyncio.sleep(3.0)
         finally:
             Path(res.path).unlink(missing_ok=True)
+        if asr is None:  # move on: this stretch stays untranscribed (its round falls back to its own ASR)
+            self._skip(t0, t1 - cfg.asr_tail_s)
+            return
         self.chunks += 1
+        if self.first_t0 is None:
+            self.first_t0 = t0
         kept, straddle = [], None
         for g in asr.get("segments", []):
             a, b = t0 + g["start"], t0 + g["end"]
@@ -169,6 +184,35 @@ class RoundFinder(Detector):
         if self.asr_done - ref > cfg.max_round_s:
             self._emit(ref, self.asr_done, "timeout")
             self.last_edge = self.asr_done
+        if ring.tail_utc is not None and len(self.transcript) > 400:  # keep what the buffer still holds
+            keep = ring.tail_utc - 60.0
+            self.transcript = [g for g in self.transcript if g["end"] >= keep]
+
+    def _skip(self, a: float, b: float) -> None:
+        if b > a:
+            self.skipped.append((a, b))
+        self.asr_done = max(self.asr_done, b)
+
+    def transcript_for(self, w0: float, w1: float) -> tuple[dict, float] | None:
+        """The window [w0, w1] of the rolling transcript, window-relative, in transcribe_file's format, and the
+        content time it's complete up to (the worker transcribes only the rest). None when the transcript
+        doesn't cover the window's start or skipped part of it: the worker then transcribes the whole window."""
+        done = min(self.asr_done, w1)
+        if self.first_t0 is None or self.first_t0 > w0 + 1.0 or done <= w0:
+            return None
+        if any(a < done and b > w0 for a, b in self.skipped):
+            return None
+        segs = []
+        for g in self.transcript:
+            if g["end"] <= w0 or g["start"] >= done:
+                continue
+            words = [{**w, "start": round(w["start"] - w0, 3), "end": round(w["end"] - w0, 3)}
+                     for w in g.get("words", []) if w["start"] >= w0 - 0.05 and w["end"] <= done + 0.05]
+            if not words:
+                continue
+            segs.append({"start": max(0.0, round(g["start"] - w0, 3)), "end": round(min(g["end"], done) - w0, 3),
+                         "text": "".join(w["word"] for w in words).strip(), "words": words})
+        return {"language": None, "segments": segs, "model": None, "source": "round_finder"}, done
 
     def _edge(self, t: float, kind: str) -> None:
         self.edges.append((t, kind))

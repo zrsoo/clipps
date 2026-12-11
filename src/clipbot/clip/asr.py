@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -52,11 +53,35 @@ class AsrPool:
     def __init__(self, model: str, device: str, compute_type: str, workers: int):
         n = 1 if device == "cuda" else max(1, workers)
         self.desc = f"{model} on {device}/{compute_type} x{n}"
-        self.pool = ProcessPoolExecutor(max_workers=n, initializer=_init, initargs=(model, device, compute_type))
+        self._args = (n, (model, device, compute_type))
+        self.pool = self._new_pool()
+        self.restarts = 0
+
+    def _new_pool(self) -> ProcessPoolExecutor:
+        n, init = self._args
+        return ProcessPoolExecutor(max_workers=n, initializer=_init, initargs=init)
 
     async def transcribe(self, path: Path, ss: float, dur: float, language: str | None = None) -> dict:
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self.pool, transcribe_file, str(path), ss, dur, language)
+        pool = self.pool
+        try:
+            return await loop.run_in_executor(pool, transcribe_file, str(path), ss, dur, language)
+        except BrokenProcessPool:
+            # the ASR process died (2026-12-11: a CUDA crash with two replays sharing a 6 GB GPU). A broken pool
+            # fails every later call, so start a new one (once per breakage) and retry this call once.
+            if self.pool is pool:
+                self.restarts += 1
+                log.error("ASR process died; restarting the ASR pool (restart #%d)", self.restarts)
+                pool.shutdown(wait=False, cancel_futures=True)
+                self.pool = self._new_pool()
+            return await loop.run_in_executor(self.pool, transcribe_file, str(path), ss, dur, language)
+        except RuntimeError as e:
+            if "out of memory" not in str(e):
+                raise
+            # CUDA OOM (2026-12-11: renders on the GPU encoder at the same time): wait for them, try once more
+            log.error("ASR ran out of GPU memory; retrying in 5 s")
+            await asyncio.sleep(5.0)
+            return await loop.run_in_executor(self.pool, transcribe_file, str(path), ss, dur, language)
 
     def close(self) -> None:
         self.pool.shutdown(wait=False, cancel_futures=True)

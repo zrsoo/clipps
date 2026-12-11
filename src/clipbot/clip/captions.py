@@ -181,7 +181,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             parts = []
             for wj, x in enumerate(ch):
                 col = hl if wj == wi else white
-                parts.append(f"{{\\c{col}}}{ass_escape(x.text)}")
+                alpha = "\\alpha&HFF&" if cfg.reveal_words and wj > wi else "\\alpha&H00&"  # not yet spoken: hidden
+                parts.append(f"{{\\c{col}{alpha}}}{ass_escape(x.text)}")
             pop = "\\fscx80\\fscy80\\t(0,70,\\fscx108\\fscy108)\\t(70,140,\\fscx100\\fscy100)" if wi == 0 else ""
             events.append(f"Dialogue: 0,{ass_time(e0)},{ass_time(e1)},Word,,0,0,0,,"
                           f"{{\\an5\\pos({W // 2},{caption_y}){fs}{pop}}}" + " ".join(parts))

@@ -11,6 +11,7 @@ import base64
 import json
 import logging
 import math
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -410,11 +411,60 @@ def _fit(s: float, e: float, W: float) -> tuple[float, float]:
     return s, e
 
 
+# Titles and hook banners never name drugs or sexual things outright (user 2026-12-11; TikTok removed posts for
+# crude clips, docs/open-gaps.md gap 1): the judge is told to use Gen Z stand-ins, and this catches what it misses.
+SLANG = [
+    (r"penis(es)?|dicks?|cocks?", "dih"), (r"vaginas?|puss(y|ies)", "kitty"), (r"sex", "seggs"),
+    (r"sexual", "seggsual"), (r"sexually", "seggsually"),
+    (r"porn(o|ography)?", "corn"), (r"horny", "down bad"), (r"boobs|tits|titties|breasts", "badonkers"),
+    (r"condoms?", "raincoat"), (r"cocaine", "sneeze powder"), (r"marijuana|weed", "devil's lettuce"),
+    (r"meth(amphetamine)?", "spicy rocks"), (r"drugs?", "zaza"), (r"heroin", "zaza"),
+]
+_SLANG_RE = [(re.compile(r"\b(?:" + p + r")\b", re.I), r) for p, r in SLANG]
+
+
+def soften(text: str) -> str:
+    """Replace drug and sexual words with their Gen Z stand-ins, keeping ALL-CAPS words in caps."""
+    for rx, rep in _SLANG_RE:
+        text = rx.sub(lambda m: rep.upper() if m.group(0).isupper() and len(m.group(0)) > 1 else rep, text)
+    return text
+
+
+_DANGLING = {"a", "an", "the", "and", "or", "but", "to", "of", "for", "with", "at", "in", "on", "his", "her",
+             "their", "my", "your", "then", "so", "as", "by", "from", "that", "is", "was", "when", "while", "after"}
+
+
+_CLAUSE = (" then ", " and ", " but ", " so ", ", ", " after ", " when ", " while ", " that ", " who ", " until ",
+           " because ", " — ", " - ")
+
+
+def fit_title(t: str, n: int = 70) -> str:
+    """Shorten a title to `n` characters at a word boundary (no "…" mid-word: it's the post title and the
+    file name), dropping dangling small words and keeping a trailing emoji."""
+    if len(t) <= n:
+        return t
+    m = re.search(r"\s*([^\w\s'\"!?.,)(]+)\s*$", t)
+    emo = m.group(1) if m else ""
+    body = t[:m.start()] if m else t
+    room = n - (len(emo) + 1 if emo else 0)
+    cut = body[:room + 1]
+    if len(body) > room and " " in cut:
+        cut = cut[:cut.rfind(" ")]
+    # end on a whole clause: cut before the last "then / and / that / …" or comma that leaves 25+ characters
+    low = cut.lower()
+    k = max((low.rfind(b) for b in _CLAUSE), default=-1)
+    if k >= 25:
+        cut = cut[:k]
+    words = cut.rstrip(" ,;:-").split()
+    while len(words) > 3 and words[-1].lower().strip(",.") in _DANGLING:
+        words.pop()
+    out = " ".join(words).rstrip(" ,;:-")[:room]
+    return f"{out} {emo}" if emo else out
+
+
 def truncate_fields(dec: ClipDecision) -> ClipDecision:
-    t = dec.title.strip().replace("#", "")
-    if len(t) > 70:
-        t = t[:69].rstrip() + "…"
-    h = dec.hook_text.strip()
+    t = fit_title(soften(dec.title.strip().replace("#", "")))
+    h = soften(dec.hook_text.strip())
     if len(h) > 32:
         h = h[:32].rstrip()
     r = dec.reason.strip()[:300]

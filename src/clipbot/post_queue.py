@@ -17,8 +17,10 @@ Two queues share the file (items carry `"queue": "main"` or `"live"`; the ids ar
 everything else goes to the live queue, above all every clip the live watcher (`clipbot watch`)
 cuts, campaign or not and however many streams run at once.
 - live: posted to every platform as soon as it's queued (a posting run every few minutes calls
-  `next-live`), with no daily cap; a backlog of clips older than settings.live_fresh_min drains at
-  one an hour.
+  `next-live`), with no daily cap; a backlog (clips older than settings.live_fresh_min, and clips added
+  with `--backlog`, e.g. a batch cut from past VODs) drains one per settings.live_every_min (240 since
+  2026-12-11: Camila's VOD clips, one every 4 hours). The backlog keeps its own clock: a fresh live clip
+  posts at once and doesn't push the next backlog post back (user, 2026-12-11).
 - main: posted by the nightly slot C runs (`next`, US peak hours) under the daily cap.
 A clip's campaign is matched from its channel and video (each campaign's `channels` and optional
 `video_ids` in the queue file); a clip that matches none is posted without submitting.
@@ -27,7 +29,7 @@ judge's `hashtags`, user 2026-12-07), at most MAX_TAGS tags in all.
 
 Commands (run from the repo root):
   python scripts/post_queue.py list
-  python scripts/post_queue.py add <clip.mp4>... [--campaign <name>] [--platforms youtube,tiktok,instagram,x] [--approve] [--queue main|live]
+  python scripts/post_queue.py add <clip.mp4>... [--campaign <name>] [--platforms youtube,tiktok,instagram,x] [--approve] [--queue main|live] [--backlog]
   python scripts/post_queue.py approve <id>...            (or --all)
   python scripts/post_queue.py sync-review                queue 👍-rated near misses from review/labels.jsonl
   python scripts/post_queue.py next                       main queue: claim the next clip to post now, as JSON ("null" when done)
@@ -267,7 +269,8 @@ def queue_for(campaign: str | None, live: bool) -> str:
 
 
 def enqueue(clip: Path, *, approved: bool, origin: str, root: Path = ROOT, campaign: str | None = None,
-            platforms: list[str] | None = None, queue: str | None = "main", live: bool | None = None) -> dict | None:
+            platforms: list[str] | None = None, queue: str | None = "main", live: bool | None = None,
+            backlog: bool = False) -> dict | None:
     """Queue one rendered clip (makes the upload copy first). Returns the new item, or None when the
     clip is already queued. campaign=None matches one from the clip's channel and video id.
     queue: "main" (nightly runs, daily cap), "live" (posted as soon as it's ready, see the module
@@ -312,6 +315,8 @@ def enqueue(clip: Path, *, approved: bool, origin: str, root: Path = ROOT, campa
             "notes": [],
             "added": now(),
         }
+        if backlog:  # never fresh: drains one per live_every_min
+            it["backlog"] = True
         q["items"].append(it)
         save(p, q)
     return it
@@ -369,7 +374,7 @@ def cmd_add(p: Paths, a) -> None:
     for clip in a.clips:
         try:
             it = enqueue(Path(clip), approved=a.approve, origin="added by hand", root=p.root,
-                         campaign=a.campaign, platforms=platforms, queue=a.queue)
+                         campaign=a.campaign, platforms=platforms, queue=a.queue, backlog=a.backlog)
         except ValueError as e:
             sys.exit(str(e))
         if it is None:
@@ -492,8 +497,9 @@ def cmd_next_live(p: Paths, _a) -> None:
     """The next live clip to post now: one clip per call, to every platform left in its todo, no daily cap.
     A clip claimed earlier and not finished comes back first. Then fresh clips (queued within
     settings.live_fresh_min), which post right away: live clips are worth most while the moment is new
-    (user, 2026-12-07). Older clips (a backlog) go out at most one per settings.live_every_min, counted
-    from the last live claim. Campaign clips first, then queue order.
+    (user, 2026-12-07). Older clips and `--backlog` clips (a backlog) go out at most one per
+    settings.live_every_min, counted from the last backlog claim only: fresh clips skip the line without
+    moving the backlog's clock (user, 2026-12-11). Campaign clips first, then queue order.
     "null" when nothing is due (the reason goes to stderr)."""
     with locked(p):
         q = load(p)
@@ -509,13 +515,15 @@ def cmd_next_live(p: Paths, _a) -> None:
             hand_out = [x for x in pick["post_now"] if x in todo[id(pick)]]
         else:
             last = max((datetime.fromisoformat(it["claimed_at"]) for it in q["items"]
-                        if queue_of(it) == "live" and it.get("claimed_at")), default=None)
+                        if queue_of(it) == "live" and it.get("claimed_at") and it.get("claimed_as") == "backlog"),
+                       default=None)
             every = float(q["settings"]["live_every_min"])
             age_min = (datetime.now(timezone.utc) - last).total_seconds() / 60 if last else None
             # unclaimed clips, and claimed ones that only miss a platform that was paused (a backlog)
             pending = sorted((it for it in live if it not in resumable), key=lambda it: not it["campaign"])
             fresh_min = float(q["settings"]["live_fresh_min"])
-            fresh = [it for it in pending if not it.get("claimed_at") and _age_min(it["added"]) < fresh_min]
+            fresh = [it for it in pending if not it.get("claimed_at") and not it.get("backlog")
+                     and _age_min(it["added"]) < fresh_min]
             # clips already out elsewhere that only miss a gap-limited platform: newest first, one per gap,
             # outside the hourly backlog
             gapped = set(q["settings"]["min_gap_min"])
@@ -529,7 +537,7 @@ def cmd_next_live(p: Paths, _a) -> None:
             elif not pending or (age_min is not None and age_min < every - LIVE_SLACK_MIN):
                 print("null")
                 why = ("live queue empty" if not pending else
-                       f"backlog: one live clip an hour, the last was claimed {age_min:.0f} min ago "
+                       f"backlog: one clip per {every:.0f} min, the last was claimed {age_min:.0f} min ago "
                        f"({len(pending)} waiting)")
                 if cool:
                     why += f"; still inside the minimum gap: {', '.join(sorted(cool))}"
@@ -543,6 +551,7 @@ def cmd_next_live(p: Paths, _a) -> None:
             else:
                 pick["claimed_on"] = date.today().isoformat()
                 pick["claimed_at"] = now()
+                pick["claimed_as"] = "fresh" if fresh else "backlog"
                 pick["post_now"] = hand_out
         _stamp(q, hand_out)
         save(p, q)
@@ -737,6 +746,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> None:
     s.add_argument("--approve", action="store_true")
     s.add_argument("--queue", choices=["main", "live"], default=None,
                    help="default: main for a campaign clip cut from a VOD, live for everything else")
+    s.add_argument("--backlog", action="store_true",
+                   help="live queue: never fresh, posts one per settings.live_every_min (a VOD batch)")
     s = sub.add_parser("sync-review")
     s.add_argument("--dir", type=Path, default=None, help=f"review dir (default: {REVIEW_DIR}/)")
     s = sub.add_parser("approve")

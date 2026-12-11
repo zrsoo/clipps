@@ -29,14 +29,18 @@ def test_chunking_rules():
 
 
 def test_events_per_word_state_and_highlight():
-    cfg = CaptionsCfg()
+    cfg = CaptionsCfg(reveal_words=True)
     words = [w(0.5, 0.8, "no"), w(0.85, 1.1, "way"), w(1.15, 1.6, "bro"), w(3.0, 3.4, "what?")]
     ass, st = build_ass(words, 5.0, cfg, 1380, "HE DIDN'T SEE IT COMING")
     ev = [l for l in ass.splitlines() if l.startswith("Dialogue: 0")]
     assert st["chunks"] == 2 and len(ev) == 4  # one event per word-state
     # first event: NO highlighted (yellow), others white; pop only on chunk start
-    assert re.search(r"\\c&H0000E6FF\}NO .*\\c&H00FFFFFF\}WAY", ev[0]) and "\\t(0,70" in ev[0]
-    assert "\\t(0,70" not in ev[1] and re.search(r"\\c&H0000E6FF\}WAY", ev[1])
+    assert re.search(r"\\c&H0000E6FF\\alpha&H00&\}NO .*\\c&H00FFFFFF\\alpha&HFF&\}WAY", ev[0]) and "\\t(0,70" in ev[0]
+    assert "\\t(0,70" not in ev[1] and re.search(r"\\c&H0000E6FF\\alpha&H00&\}WAY", ev[1])
+    # reveal: a word is hidden (alpha FF) until it's spoken, then stays visible
+    assert re.search(r"\\alpha&HFF&\}BRO", ev[1]) and re.search(r"\\alpha&H00&\}NO", ev[1])
+    assert "&HFF&" not in ev[2]
+    assert "&HFF&" not in build_ass(words, 5.0, CaptionsCfg(reveal_words=False), 1380, None)[0]
     # chunk 1 lingers up to 0.25s after BRO (ends 1.6 → 1.85) since the next chunk starts at 3.0
     assert ",0:00:01.15,0:00:01.85," in ev[2]
     assert "\\pos(540,1380)" in ev[0]

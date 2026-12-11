@@ -84,9 +84,13 @@ def test_segments_helpers():
     assert out_time(segs, 120.0) == 1.0  # first played in the cold open
     assert out_time(segs, 40.0) == 13.0
     assert out_time(segs, 80.0) == 3.0 + 40.0  # cut: the nearest edge (end of the 30-70 segment)
-    g = join_segments([(0.0, 3.0), (10.0, 20.0)], True)
-    assert "concat=n=2:v=1:a=1[vc][ac]" in g and "trim=start=10.000:end=20.000" in g
-    assert "concat=n=2:v=1:a=0[vc]" in join_segments([(0.0, 3.0), (10.0, 20.0)], False)
+    g = join_segments([3.0, 10.0], True)
+    assert "concat=n=2:v=1:a=1[vc][ac]" in g and "[1:v]trim=duration=10.000" in g and "split" not in g
+    assert "concat=n=2:v=1:a=0[vc]" in join_segments([3.0, 10.0], False)
+    from pathlib import Path
+    from clipbot.clip.render import segment_inputs
+    assert segment_inputs(Path("r.mp4"), 5.0, [(119.0, 122.0), (30.0, 70.0)]) == [
+        "-ss", "124.000", "-t", "3.000", "-i", "r.mp4", "-ss", "35.000", "-t", "40.000", "-i", "r.mp4"]
 
 
 def _finder(start=1000.0):
@@ -150,3 +154,75 @@ def test_find_edges_words():
     stretched = [seg((7.96, 8.36, " anniversary"), (8.36, 10.16, " next"), (10.16, 11.36, " hello"))]
     assert find_edges(stretched, E, S) == [(10.16, "next")]
     assert find_edges([seg((0, .3, " okay"), (.3, .6, " next"), (.6, .9, " hi"))], E, S) == [(0.6, "next")]
+
+
+def test_soften_titles():
+    from clipbot.clip.judge import soften
+
+    assert soften("bro ordered a cocaine crust then sued Camila over his penis pie") == \
+        "bro ordered a sneeze powder crust then sued Camila over his dih pie"
+    assert soften("HE WANTED A COCAINE PIE") == "HE WANTED A SNEEZE POWDER PIE"
+    assert soften("a sexually confused customer wants sex") == "a seggsually confused customer wants seggs"
+    for keep in ("Coke Zero or Pepsi", "Dickens fans", "Sussex", "mother", "she said it's weedless"):
+        assert soften(keep) == keep
+
+
+def test_fit_title():
+    from clipbot.clip.judge import fit_title
+
+    assert fit_title("short one 💀") == "short one 💀"
+    t = fit_title("bro gave Camila ONE STAR for not speaking Arabic then told her to chill out 💀")
+    assert t == "bro gave Camila ONE STAR for not speaking Arabic 💀"
+    t = fit_title("Camila poisoned her rival's son with the SAME pizza that killed his dad and more 💀")
+    assert len(t) <= 70 and t.endswith("pizza 💀") and "…" not in t
+
+
+def test_round_transcript_reuse():
+    f = _finder(start=1000.0)
+    w = lambda a, b, x: {"start": a, "end": b, "word": x}  # noqa: E731
+    f.first_t0 = 1000.0
+    f.skipped = []
+    f.transcript = [{"start": 1010.0, "end": 1012.0, "text": "hi welcome", "words": [w(1010, 1011, " hi"), w(1011, 1012, " welcome")]},
+                    {"start": 1100.0, "end": 1101.0, "text": "next", "words": [w(1100, 1101, " next")]}]
+    f.asr_done = 1105.0
+    asr, done = f.transcript_for(1005.0, 1110.0)
+    assert done == 1105.0 and [g["start"] for g in asr["segments"]] == [5.0, 95.0]
+    assert asr["segments"][0]["words"][0]["start"] == 5.0
+    assert f.transcript_for(990.0, 1110.0) is None  # starts before the transcript
+    f.skipped = [(1050.0, 1060.0)]
+    assert f.transcript_for(1005.0, 1110.0) is None  # a hole inside the window
+
+
+def test_decode_pcm_keeps_audio_gaps(tmp_path):
+    """A gap in the audio timestamps stays a gap (silence) in the decoded PCM, so word times don't run early."""
+    import subprocess
+
+    from clipbot import media
+    from clipbot.features.audio import SR, decode_pcm
+
+    ff = media.ffmpeg()
+    a, b = tmp_path / "a.ts", tmp_path / "b.ts"
+    for p, off in ((a, 0), (b, 3)):  # 2 s of tone at 0 s and at 3 s: a 1 s gap
+        subprocess.run([ff, "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=2", "-c:a", "aac",
+                        "-output_ts_offset", str(off), "-f", "mpegts", str(p)], check=True)
+    out = tmp_path / "gap.ts"
+    out.write_bytes(a.read_bytes() + b.read_bytes())
+    pcm = decode_pcm(out)
+    assert abs(len(pcm) / SR - 5.0) < 0.15  # 5 s timeline, not 4 s of samples
+
+
+def test_stack_layout():
+    """stack: cam on top, game below, both full width at their own aspect; captions on the seam; channel-forced."""
+    from clipbot.clip.render import stack_geometry, video_filter
+    from clipbot.config import settings_for
+
+    s = _settings()
+    cam_h, main_h, top = stack_geometry(1920, 1080, s.render)
+    assert cam_h == round(1080 * (0.31 * 1080) / (0.23 * 1920) / 2) * 2 and top == 200
+    assert top + cam_h + main_h <= 1920
+    g, cap_y = video_filter("stack", {"w": 1920, "h": 1080, "fps": 30.0}, s, "vc")
+    assert cap_y == top + cam_h and "[vc]split=3" in g and f"scale=1080:{cam_h}" in g and g.endswith("[base]")
+    from clipbot.config import ChannelSettingsCfg
+    cs = ChannelSettingsCfg(overrides={"render": {"layout": "stack"}})
+    s2 = s.model_copy(update={"channel_settings": {"twitch:x": cs}})
+    assert settings_for(s2, "twitch:x", "").render.layout == "stack"

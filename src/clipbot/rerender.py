@@ -121,7 +121,8 @@ def _from_candidates_log(store_dir: Path, side: dict) -> dict:
             "replay_start_utc": run.get("replay_start_utc")}
 
 
-async def _run(s: Settings, d: dict, base: Path | None, judge: bool, layout: str | None) -> dict:
+async def _run(s: Settings, d: dict, base: Path | None, judge: bool, layout: str | None,
+               fresh_asr: bool = False) -> dict:
     from .clip.asr import transcribe_file
     from .clip.render import render_clip
     from .clip.worker import ClipWorker
@@ -132,6 +133,8 @@ async def _run(s: Settings, d: dict, base: Path | None, judge: bool, layout: str
     # the clip method the candidate was found with (its prompt, decision model, render segments)
     m = d.get("method") or (d.get("judge") or {}).get("method") or "moment"
     s = settings_for(s, d["channel"], d.get("title", ""), m)
+    if layout is None and s.render.layout != "auto":  # the channel's forced layout (e.g. stack)
+        layout = s.render.layout
     meth = METHODS[m]
     cand = _candidate(d["candidate"])
     raw = Path(d["raw_path"])
@@ -144,7 +147,7 @@ async def _run(s: Settings, d: dict, base: Path | None, judge: bool, layout: str
     sess = _Sess(s, store, d["video_id"], d["channel"], d.get("title", ""), d.get("replay_start_utc"))
     L = cand.window_end_utc - cand.window_start_utc
     ft0 = cand.window_start_utc - job.raw_start_utc + job.raw_video_offset
-    asr = d.get("asr")
+    asr = None if fresh_asr else d.get("asr")
     if asr is None:
         t = time.time()
         asr = await asyncio.get_running_loop().run_in_executor(None, transcribe_file, str(raw), ft0, L)
@@ -154,6 +157,8 @@ async def _run(s: Settings, d: dict, base: Path | None, judge: bool, layout: str
         if not d.get("judge_input"):
             raise SystemExit("--judge needs the saved judge input (<cid>.job.json / .pending.json); none found")
         inp = _judge_input(d["judge_input"], meth.input_cls)
+        if fresh_asr:  # the judge reads the new transcript (same line format as ClipWorker.build_input)
+            inp.transcript_lines = [f"[t={g['start']:.1f}s] {g['text']}" for g in asr.get("segments", [])]
         inp.frames = await sample_frames(raw, ft0, L, s.judge.n_frames, s.judge.frame_width, s.judge.frame_quality)
         w = ClipWorker(sess)
         if layout:  # force the layout after the judge decides
@@ -165,9 +170,29 @@ async def _run(s: Settings, d: dict, base: Path | None, judge: bool, layout: str
                 return r
 
             w.judge.decide = decide  # type: ignore[method-assign]
-        rec = await w.judge_and_render(job, inp, asr, base_path=base if base else None)
+        moved: list[tuple[Path, Path]] = []
+        if fresh_asr and base is not None:
+            # a new decision may bring a new title: move the old files aside (so an unchanged title keeps its
+            # name, not " (2)"), write the clip under its title, then drop them (back on an error)
+            for ext in (".mp4", ".json", ".jpg"):  # str + ext: a title may contain dots
+                src = Path(str(base) + ext)
+                if src.exists():
+                    dst = src.with_name(src.name + ".prev")
+                    src.replace(dst)
+                    moved.append((dst, src))
+            base = None
+        try:
+            rec = await w.judge_and_render(job, inp, asr, base_path=base if base else None)
+        except BaseException:
+            for dst, src in moved:
+                dst.replace(src)
+            raise
+        for dst, _ in moved:
+            dst.unlink(missing_ok=True)
     else:
         j = dict(d["judge"])
+        if j.get("layout") not in ("center_crop", "fill_blur"):  # a forced layout the judge can't pick (stack)
+            j["layout"] = j.get("layout_suggested") or "fill_blur"
         fin = Finalized(**j["final"])
         model = meth.decision_model
         dec = model(**{k: j[k] for k in model.model_fields if k in j})
@@ -201,11 +226,11 @@ def _write_sidecar(sess, rec, job, dec, fin) -> None:
     ClipWorker._finish_sidecar(w, rec, job, dec, fin, None)
 
 
-def rerender(s: Settings, path: Path, judge: bool = False, layout: str | None = None) -> int:
+def rerender(s: Settings, path: Path, judge: bool = False, layout: str | None = None, fresh_asr: bool = False) -> int:
     d, base = _resolve(path)
     if layout is None and s.render.layout != "auto":
         layout = s.render.layout
-    rec = asyncio.run(_run(s, d, base, judge, layout))
+    rec = asyncio.run(_run(s, d, base, judge, layout, fresh_asr))
     st = rec["status"]
     if st == "accepted":
         r = rec.get("render", {})

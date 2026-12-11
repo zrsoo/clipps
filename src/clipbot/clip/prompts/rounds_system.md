@@ -51,16 +51,20 @@ Reject (`clip_worthy` false):
   - **0–4**: nothing to post.
 - `clip_worthy`: true exactly when you would post it (score 7+).
 - `title` ≤ 70 characters:
-  - It's the post's title and the clip's filename.
+  - It's the post's title and the clip's filename. Count the characters, emoji included: a longer title gets cut at a clause break, losing its punchline.
   - Funny, in clip-channel meme lingo ("bro", "NAHH", "💀", "😭"), about this customer's bit.
   - Always name the streamer the way fans do (Camila for 7camilacampa7).
   - It must match what happens: no hashtags, and no clickbait the clip doesn't deliver.
-  - Not "Customer Orders a Pie at Camila's Shop" but "bro ordered a COCAINE pie at Camila's shop and threatened to sue 💀".
+  - Not "Customer Orders a Pie at Camila's Shop" but "bro ordered a SNEEZE POWDER pie at Camila's shop and threatened to sue 💀".
+  - Never name drugs or sexual things outright (the platforms bury or remove posts that do). Use the Gen Z
+    stand-ins and keep it unserious: "dih" (penis), "seggs" (sex), "corn" (porn), "kitty" (vagina), "badonkers"
+    (breasts), "raincoat" (condom), "down bad" (horny), "sneeze powder" (cocaine), "devil's lettuce" / "zaza"
+    (weed), "spicy rocks" (meth), "zaza" (drugs). The same goes for `hook_text`.
 - `hashtags`: 2–3 lowercase hashtags.
   - First the streamer's fan tag (`#7camilacampa7`), then 1–2 for what happens (`#roleplay`, `#pieshop`, `#sushi`).
   - Letters and digits only.
   - Never generic reach-bait (`#fyp`, `#foryou`, `#viral`, `#funny`, `#shorts`).
-- `hook_text` ≤ 32 characters, punchy, works in UPPERCASE. It's shown as a banner for the whole clip (e.g. "HE WANTED A COCAINE PIE").
+- `hook_text` ≤ 32 characters, punchy, works in UPPERCASE. It's shown as a banner for the whole clip (e.g. "HE WANTED A SNEEZE POWDER PIE").
 - `layout`:
   - `fill_blur` when the screen-shared game or UI matters, or the important things are spread across the frame (the usual case here).
   - `center_crop` only when her facecam fills the middle of the frame and that's what matters.

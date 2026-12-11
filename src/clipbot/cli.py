@@ -69,6 +69,9 @@ def build_parser() -> argparse.ArgumentParser:
     rd.add_argument("candidate", type=Path, help="candidate .json (sidecar or deferred candidate record)")
     rd.add_argument("--judge", action="store_true", help="run the judge first (deferred/rejected:budget candidates)")
     rd.add_argument("--layout", choices=["center_crop", "fill_blur"], default=None)
+    rd.add_argument("--fresh-asr", action="store_true",
+                    help="transcribe the window again (not the saved transcript); with --judge the judge sees the new "
+                         "transcript and the clip is written under its new title (old files removed)")
 
     c = sub.add_parser("cache", help="list cached VODs with size and when retention deletes them; --prune deletes the expired ones now")
     c.add_argument("--prune", action="store_true", help="delete VODs clipped more than cache_retention_days ago")
@@ -138,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "render":
         from .rerender import rerender
 
-        return rerender(s, args.candidate, judge=args.judge, layout=args.layout)
+        return rerender(s, args.candidate, judge=args.judge, layout=args.layout, fresh_asr=args.fresh_asr)
 
     if args.cmd == "beats":
         return _beats(s, args)

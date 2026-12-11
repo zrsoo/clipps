@@ -131,8 +131,13 @@ class QueueCfg(BaseModel):
 class RenderCfg(BaseModel):
     encoder: str = "auto"
     # auto: the judge picks per clip (center_crop when the subject fits a 9:16 middle crop, else fill_blur,
-    # which keeps the whole 16:9 frame); or force one layout for every clip
-    layout: Literal["auto", "center_crop", "fill_blur"] = "auto"
+    # which keeps the whole 16:9 frame); or force one layout for every clip. stack: the facecam box on top and
+    # the main box (game/app) under it, each full width at its own aspect (for streams with a fixed screen
+    # layout; set it per channel with the two boxes, never left to the judge)
+    layout: Literal["auto", "center_crop", "fill_blur", "stack"] = "auto"
+    stack_cam: tuple[float, float, float, float] = (0.77, 0.0, 0.23, 0.31)  # x, y, w, h as fractions of the frame
+    stack_main: tuple[float, float, float, float] = (0.008, 0.0, 0.749, 1.0)
+    stack_top_px: int = 200  # cam's top row (below the apps' top bar); the hook banner sits over the cam's top
     fps_max: int = 60
     fg_zoom: float = 1.15
     fg_center_y: int = 860
@@ -203,6 +208,9 @@ class CaptionsCfg(BaseModel):
     max_words: int = 3
     max_chars: int = 18
     pause_break_s: float = 0.35
+    # each word of a chunk appears when it's spoken (later words are invisible placeholders, so the line doesn't
+    # shift); off: the whole chunk shows at its first word, so viewers read up to max_words-1 words ahead
+    reveal_words: bool = False
     linger_s: float = 0.25
     max_width_px: int = 900
     side_margin_px: int = 90

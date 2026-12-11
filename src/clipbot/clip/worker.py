@@ -116,7 +116,7 @@ class ClipWorker:
         ft0 = c.window_start_utc - job.raw_start_utc + job.raw_video_offset
         tm = job.timings
         t = time.time()
-        asr = await self.asr.transcribe(job.raw_path, ft0, L)
+        asr = await self._window_asr(job, ft0, L)
         tm["asr_s"] = round(time.time() - t, 2)
         t = time.time()
         frames = await sample_frames(job.raw_path, ft0, L, s.judge.n_frames, s.judge.frame_width, s.judge.frame_quality)
@@ -124,6 +124,29 @@ class ClipWorker:
         build = self.method.build_input or ClipWorker.build_input
         inp = build(self, job, asr, frames)
         return await self.judge_and_render(job, inp, asr, t_start)
+
+    async def _window_asr(self, job, ft0: float, L: float) -> dict:
+        """The window's transcript. A finder that already transcribes the stream (rounds) hands over its lines,
+        and only the window's tail it hasn't reached yet is transcribed here; otherwise the whole window."""
+        c = job.cand
+        get = getattr(getattr(self.sess, "detector", None), "transcript_for", None)
+        got = get(c.window_start_utc, c.window_end_utc) if get else None
+        if got is None:
+            return await self.asr.transcribe(job.raw_path, ft0, L)
+        asr, done = got
+        off = done - c.window_start_utc
+        if L - off > 0.5:
+            tail = await self.asr.transcribe(job.raw_path, ft0 + off, L - off)
+            for g in tail.get("segments", []):
+                if g["start"] < 0.3 and asr["segments"] and g["end"] <= 1.0:
+                    continue  # a word the finder already has, cut at the seam
+                asr["segments"].append({**g, "start": round(g["start"] + off, 3), "end": round(g["end"] + off, 3),
+                                        "words": [{**w, "start": round(w["start"] + off, 3),
+                                                   "end": round(w["end"] + off, 3)} for w in g.get("words", [])]})
+            asr["language"] = tail.get("language")
+            asr["model"] = tail.get("model")
+        job.timings["asr_reused_s"] = round(off, 1)
+        return asr
 
     async def judge_and_render(self, job, inp: JudgeInput, asr: dict, t_start: float | None = None,
                                base_path: Path | None = None) -> dict:

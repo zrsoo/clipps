@@ -1,4 +1,4 @@
-"""Render (SPEC §7): 1080x1920 H.264, layout (center_crop | fill_blur), burned ASS captions + hook,
+"""Render (SPEC §7): 1080x1920 H.264, layout (center_crop | fill_blur | stack), burned ASS captions + hook,
 two-pass loudnorm to -14 LUFS, 0.15s audio fades, meme beats (sound effects + overlay images, beats.py),
 zoom punches and an optional slowed/sped-up span (fx.py), thumbnail at peak, atomic writes."""
 from __future__ import annotations
@@ -36,10 +36,30 @@ def fg_geometry(src_w: int, src_h: int, fg_zoom: float, center_y: int) -> tuple[
     return sh, center_y - sh // 2
 
 
+def stack_geometry(src_w: int, src_h: int, r) -> tuple[int, int, int]:
+    """stack layout: (cam height, main height, cam top) at 1080 wide, each box at its own aspect (no stretch).
+    The pair is moved up if it would run past the bottom edge."""
+    def h(box):
+        return round(W * (box[3] * src_h) / (box[2] * src_w) / 2) * 2
+    cam_h, main_h = h(r.stack_cam), h(r.stack_main)
+    return cam_h, main_h, max(0, min(r.stack_top_px, H - cam_h - main_h))
+
+
 def video_filter(layout: str, si: dict, s: Settings, src: str = "0:v") -> tuple[str, int]:
     """Returns (filtergraph from [src] to [base], caption_y)."""
     r = s.render
     fps = f",fps={s.render.fps_max}" if si["fps"] > s.render.fps_max + 0.5 else ""
+    if layout == "stack":
+        (cx, cy, cw, ch), (mx, my, mw, mh) = r.stack_cam, r.stack_main
+        cam_h, main_h, top = stack_geometry(si["w"], si["h"], r)
+        crop = lambda x, y, w, h: f"crop=trunc(iw*{w}/2)*2:trunc(ih*{h}/2)*2:trunc(iw*{x}):trunc(ih*{y})"
+        g = (f"[{src}]split=3[s0][s1][s2];"
+             f"[s0]{crop(mx, my, mw, mh)},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+             f"gblur=sigma=30,eq=brightness=-0.15[bg];"
+             f"[s1]{crop(cx, cy, cw, ch)},scale={W}:{cam_h}:flags=lanczos[cam];"
+             f"[s2]{crop(mx, my, mw, mh)},scale={W}:{main_h}:flags=lanczos[main];"
+             f"[bg][cam]overlay=x=0:y={top}[bc];[bc][main]overlay=x=0:y={top + cam_h},setsar=1{fps}[base]")
+        return g, top + cam_h  # captions on the seam: over the top edge of the game, under her face
     if layout == "center_crop":
         bias = r.center_bias_x
         x = f"max(0\\,min(iw-ow\\,(iw-ow)/2+{bias}*iw))"
@@ -58,22 +78,37 @@ def video_filter(layout: str, si: dict, s: Settings, src: str = "0:v") -> tuple[
 
 
 SEG_FADE_S = 0.03  # audio fade at each cut between kept segments (no clicks)
+# Fill the source's audio gaps with silence before any audio filter. Trims cut audio by timestamp, but a gap
+# isn't time in the samples, so past a gap the audio plays early against the video (2026-12-11: Twitch VOD
+# windows lose ~1.2% of their audio to gaps, ~0.5 s across a 40 s kept segment).
+AUDIO_FILL = "aresample=async=1:first_pts=0"
 
 
-def join_segments(rel: list[tuple[float, float]], has_audio: bool) -> str:
-    """Filtergraph: [0:v]/[0:a] trimmed to each (start, end) of `rel` (input time) and joined in order → [vc]/[ac]."""
-    n = len(rel)
-    g = [f"[0:v]split={n}" + "".join(f"[sv{i}]" for i in range(n))]
-    g += [f"[sv{i}]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS[v{i}]" for i, (a, b) in enumerate(rel)]
+def join_segments(lens: list[float], has_audio: bool) -> str:
+    """Filtergraph: inputs 0..n-1 are the kept segments in play order (each its own input, seeked to its start
+    with -ss/-t: see segment_inputs) joined → [vc]/[ac]. One input split n ways instead made ffmpeg hold every
+    decoded frame until the segment that wanted it: a cold open from late in the window kept all the frames
+    before it, gigabytes at 1080p (2026-12-11: 7-8 GB per render, machine paging)."""
+    n = len(lens)
+    g = [f"[{i}:v]trim=duration={d:.3f},setpts=PTS-STARTPTS[v{i}]" for i, d in enumerate(lens)]
     if has_audio:
         f = SEG_FADE_S
-        g.append(f"[0:a]asplit={n}" + "".join(f"[sa{i}]" for i in range(n)))
-        g += [f"[sa{i}]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS,afade=t=in:d={f},"
-              f"afade=t=out:st={max(0.0, b - a - f):.3f}:d={f}[a{i}]" for i, (a, b) in enumerate(rel)]
+        g += [f"[{i}:a]{AUDIO_FILL},atrim=duration={d:.3f},asetpts=PTS-STARTPTS,afade=t=in:d={f},"
+              f"afade=t=out:st={max(0.0, d - f):.3f}:d={f}[a{i}]" for i, d in enumerate(lens)]
         g.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[vc][ac]")
     else:
         g.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[vc]")
     return ";".join(g)
+
+
+def segment_inputs(raw: Path, ws_file: float, segs: list[tuple[float, float]]) -> list[str]:
+    """ffmpeg input args for join_segments: the raw window seeked to each kept segment (window time) in turn.
+    Input-side seek with re-encoding is frame-accurate (decodes from the previous keyframe, drops frames
+    before ss)."""
+    out: list[str] = []
+    for a, b in segs:
+        out += ["-ss", f"{ws_file + a:.3f}", "-t", f"{b - a:.3f}", "-i", str(raw)]
+    return out
 
 
 def out_time(segs: list[tuple[float, float]], t: float) -> float:
@@ -228,7 +263,7 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
     if span:
         graph = fx.warp_video(span, "0:v", "vw", si["fps"]) + ";" + graph
     if multi:
-        graph = join_segments(rel, si["has_audio"]) + ";" + graph
+        graph = join_segments([b - a for a, b in segs], si["has_audio"]) + ";" + graph
     words = [{**w, "start": tm.out(w["start"]), "end": tm.out(w["end"])} for w in words]
     placed = [] if multi else plan_clip_beats(s, c.id, dec, fin.start_s, odur, tm)
     zexpr = fx.zoom_expr([p.t for p in placed], (tm.out(span.start), tm.out(span.end), span.kind) if span else None,
@@ -237,7 +272,8 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
     if zexpr:
         graph += ";" + fx.zoom_filter(zexpr, "base", "basez", W, H, out_fps, s.effects.zoom_center_y)
         vbase = "basez"
-    extra_inputs, sfx_idx, img_idx = beats.ffmpeg_inputs(placed, 1)
+    n_in = len(segs) if multi else 1  # inputs before the extras: the raw window, or one per kept segment
+    extra_inputs, sfx_idx, img_idx = beats.ffmpeg_inputs(placed, n_in)
     ass, cap_stats = build_ass(words, odur, s.captions, cap_y, dec.hook_text, s.asr.min_word_prob)
     base = base_path or sess.store.clip_base(c.peak_utc, dec.title)
     out_mp4, out_json, out_jpg = (base.with_name(base.name + x) for x in (".mp4", ".json", ".jpg"))  # titles may contain dots
@@ -255,7 +291,8 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
             ln = measure_loudness(raw, ss, in_len, s)
             lufs_in = float(ln["input_i"]) if ln["input_i"] not in ("-inf", "inf") else None
             fade = r.audio_fade_s
-            af = (fx.warp_audio(span, "0:a", "aw") + ";[aw]" if span else "[ac]" if multi else "[0:a]") + (
+            af = (f"[0:a]{AUDIO_FILL}[af];" + fx.warp_audio(span, "af", "aw") + ";[aw]" if span
+                  else "[ac]" if multi else f"[0:a]{AUDIO_FILL},") + (
                   f"loudnorm=I={r.loudnorm_i}:TP={r.loudnorm_tp}:LRA={r.loudnorm_lra}"
                   f":measured_I={ln['input_i']}:measured_TP={ln['input_tp']}:measured_LRA={ln['input_lra']}"
                   f":measured_thresh={ln['input_thresh']}:offset={ln['target_offset']}:linear=true,"
@@ -269,7 +306,7 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
         wm, wm_why = watermark_for(s, base)
         if wm:
             extra_inputs += ["-i", str(wm)]
-            wm_idx = extra_inputs.count("-i")  # input 0 is the raw window, then the extra inputs in order
+            wm_idx = n_in - 1 + extra_inputs.count("-i")  # the raw input(s), then the extra inputs in order
         fg = (graph + (";" + ov if ov else "") + f";[{'basefx' if ov else vbase}]subtitles=captions.ass:fontsdir=fonts"
               + (f"[vs];{watermark_filter(wm_idx, 'vs', 'v', r, watermark_top(s, dec.hook_text))}" if wm else "[v]")
               + (";" + af if af else ""))
@@ -277,7 +314,8 @@ def _render_sync(sess, job, dec, fin, asr: dict, base_path: Path | None = None) 
         # input-side seek: filter time (captions, fades) starts at 0 = clip start; with re-encoding ffmpeg
         # decodes from the previous keyframe and drops frames before ss, so the cut stays frame-accurate
         cmd = [media.ffmpeg(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-               "-ss", f"{ss:.3f}", "-t", f"{in_len:.3f}", "-i", str(raw), *extra_inputs, "-filter_complex", fg,
+               *(segment_inputs(raw, ws_file, segs) if multi else ["-ss", f"{ss:.3f}", "-t", f"{in_len:.3f}", "-i", str(raw)]),
+               *extra_inputs, "-filter_complex", fg,
                "-map", "[v]"]
         if af:
             cmd += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]

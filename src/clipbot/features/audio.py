@@ -25,7 +25,10 @@ def decode_pcm(path: Path, ss: float | None = None, t: float | None = None) -> n
     cmd += ["-i", str(path)]
     if t is not None:
         cmd += ["-t", f"{t:.3f}"]
-    cmd += ["-vn", "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"]
+    # aresample async: fill the stream's audio gaps with silence so sample n is at time n/SR. Without it the
+    # gaps are dropped and every later time runs early (2026-12-11: a Twitch VOD window lost 5 s in 400 s, so
+    # word times were up to 4 s early, captions led the speech and rounds were cut in the wrong place).
+    cmd += ["-vn", "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"]
     cp = media.run(cmd, timeout=600)
     return np.frombuffer(cp.stdout, dtype=np.int16)
 

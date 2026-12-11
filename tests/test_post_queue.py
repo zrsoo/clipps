@@ -179,7 +179,7 @@ def test_live_queue_posts_one_clip_an_hour_with_no_cap(root, monkeypatch, capsys
     for x in pq.PLATFORMS:
         pq.main(["record", str(it["id"]), x, "u"], root=root)
     got, why = _next_live(root, capsys)
-    assert got is None and "one live clip an hour" in why
+    assert got is None and "backlog: one clip per" in why
     titles = []
     for h in range(15, 21):  # one per hour, past any daily cap
         at(monkeypatch, 2026, 12, 7, h, 0)
@@ -242,9 +242,13 @@ def test_fresh_live_clips_post_right_away(root, monkeypatch, capsys):
         got.append(it["title"])
         for x in it["post_now"]:
             pq.main(["record", str(it["id"]), x, "u"], root=root)
-    assert got == ["new0", "new1"] and "backlog" in why  # the backlog waits an hour after the last claim
+    # fresh clips don't move the backlog's clock (user, 2026-12-11): no backlog clip has gone yet, so old0
+    # follows at once, then old1 waits live_every_min after old0
+    assert got == ["new0", "new1", "old0"]
+    it, why = _next_live(root, capsys)
+    assert it is None and "backlog" in why
     at(monkeypatch, 2026, 12, 7, 15, 5)
-    assert _next_live(root, capsys)[0]["title"] == "old0"
+    assert _next_live(root, capsys)[0]["title"] == "old1"
     assert [o["title"] for o in old] == ["old0", "old1"] and len(new) == 2
 
 
@@ -292,7 +296,7 @@ def test_paused_platform_is_skipped_then_drains_hourly(root, monkeypatch, capsys
     assert it["id"] == clips[0]["id"] and it["post_now"] == ["instagram"]
     pq.main(["record", str(it["id"]), "instagram", "u"], root=root)
     got, why = _next_live(root, capsys)
-    assert got is None and "one live clip an hour" in why  # no burst
+    assert got is None and "backlog: one clip per" in why  # no burst
     at(monkeypatch, 2026, 12, 8, 10, 0)
     assert _next_live(root, capsys)[0]["id"] == clips[1]["id"]
     pq.main(["next"], root=root)
@@ -380,3 +384,31 @@ def test_nightly_run_keeps_the_instagram_gap(root, monkeypatch, capsys):
     at(monkeypatch, 2026, 12, 8, 3, 25)
     per, _ = run_round(root, capsys)
     assert per["instagram"] == 1
+
+
+def test_backlog_batch_drains_on_its_own_clock(root, monkeypatch, capsys):
+    """`--backlog` clips (a VOD batch) are never fresh: one per live_every_min (here 240), and a fresh live
+    clip posts at once without pushing the next batch clip back (user, 2026-12-11)."""
+    at(monkeypatch, 2026, 12, 11, 20, 0)
+    pq.main(["add", "--approve", "--queue", "live", "--backlog",
+             *(str(clip(root, f"vod{i}", "IShowSpeed", "yt1")) for i in range(3))], root=root)
+    capsys.readouterr()
+    q = json.loads((root / "buffer" / "post-queue.json").read_text(encoding="utf-8"))
+    q["settings"]["live_every_min"] = 240
+    (root / "buffer" / "post-queue.json").write_text(json.dumps(q), encoding="utf-8")
+
+    def post(it):
+        for x in it["post_now"]:
+            pq.main(["record", str(it["id"]), x, "u"], root=root)
+
+    it, _ = _next_live(root, capsys)
+    assert it["title"] == "vod0"  # the first goes now
+    post(it)
+    assert _next_live(root, capsys)[0] is None  # the rest wait, though they were just added
+    at(monkeypatch, 2026, 12, 11, 22, 0)
+    live = pq.enqueue(clip(root, "live0", "IShowSpeed", "yt2"), approved=True, origin="t", root=root, queue="live")
+    it, _ = _next_live(root, capsys)
+    assert it["title"] == "live0"  # a live clip skips the line
+    post(it)
+    at(monkeypatch, 2026, 12, 12, 0, 1)  # 4 h after vod0, not after live0
+    assert _next_live(root, capsys)[0]["title"] == "vod1" and live
