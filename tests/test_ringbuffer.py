@@ -67,6 +67,12 @@ def test_gap_detection(tmp_path, segs):
     with pytest.raises(GapError):
         rb.cut(T0 + a, T0 + b, tmp_path / "x.mp4")
     rb.cut(T0 + segs[6][1], T0 + segs[8][2], tmp_path / "ok.mp4")  # fully covered region still cuts
+    # the longest unbroken stretch of a window with a hole (an ad break inside a round), clamped to the window
+    w0, w1 = T0 + segs[0][1] + 0.3, T0 + segs[-1][2] - 0.2
+    ra, rb_ = rb.longest_run(w0, w1)
+    assert ra == pytest.approx(T0 + segs[5][1]) and rb_ == pytest.approx(w1)
+    assert rb.coverage(ra, rb_) == pytest.approx(1.0)
+    rb.cut(ra, rb_, tmp_path / "run.mp4")
 
 
 def test_evict_and_pin(tmp_path, segs):

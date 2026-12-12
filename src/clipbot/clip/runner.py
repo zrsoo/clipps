@@ -89,7 +89,19 @@ class ClipRunner:
         t = time.time()
         try:
             raw = sess.store.raw_path(c.id)
-            res = sess.ring.cut(c.window_start_utc, c.window_end_utc, raw)
+            try:
+                res = sess.ring.cut(c.window_start_utc, c.window_end_utc, raw)
+            except GapError:
+                run = sess.ring.longest_run(c.window_start_utc, c.window_end_utc)
+                min_run = sess.s.buffer.min_run_s
+                if not min_run or run is None or run[1] - run[0] < min_run:
+                    raise
+                # an ad break inside the window: clip the longest unbroken stretch instead of dropping it
+                j.timings["trimmed_window"] = [round(c.window_start_utc, 1), round(c.window_end_utc, 1)]
+                c.window_start_utc, c.window_end_utc = run
+                c.onset_utc = min(max(c.onset_utc, run[0]), run[1])
+                c.peak_utc = min(max(c.peak_utc, run[0]), run[1])
+                res = sess.ring.cut(c.window_start_utc, c.window_end_utc, raw)
             j.raw_path, j.raw_start_utc, j.raw_video_offset = res.path, res.start_utc, res.video_offset_s
             j.ready_wall = time.time()
             j.timings["cut_s"] = round(time.time() - t, 2)

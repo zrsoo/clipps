@@ -122,6 +122,20 @@ class RingBuffer:
         cov = sum(max(0.0, min(s.end_utc, t1) - max(s.pdt_utc, t0)) for s in segs)
         return cov / max(1e-9, t1 - t0)
 
+    def longest_run(self, t0: float, t1: float, tol: float = 0.5) -> tuple[float, float] | None:
+        """The longest unbroken stretch of [t0, t1] the buffer holds (segments joined when the hole between
+        them is under tol s), clamped to the window."""
+        best, a, b = None, None, None
+        for s in self.covering(t0, t1):
+            if a is not None and s.pdt_utc - b <= tol:
+                b = s.end_utc
+            else:
+                a, b = s.pdt_utc, s.end_utc
+            run = (max(a, t0), min(b, t1))
+            if best is None or run[1] - run[0] > best[1] - best[0]:
+                best = run
+        return best
+
     def continuity(self, tol: float = 0.25) -> dict:
         segs = self.segments()
         breaks = [(a.seq, b.seq, round(b.pdt_utc - a.end_utc, 3)) for a, b in zip(segs, segs[1:])

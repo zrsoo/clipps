@@ -28,6 +28,9 @@ class BufferCfg(BaseModel):
     retain_s: float = 600.0
     segment_s: float = 2.0
     min_coverage: float = 0.90
+    # A window under min_coverage (a Twitch ad break inside a round) is cut from its longest unbroken stretch
+    # instead, when that stretch is at least this long. 0 = reject such windows.
+    min_run_s: float = 120.0
 
 
 class IngestCfg(BaseModel):
